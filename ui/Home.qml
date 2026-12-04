@@ -1,0 +1,202 @@
+import QtQuick
+import qs.Commons
+import "theme" as Commons
+import qs.Ui
+import "HomeLayout.js" as HomeLayout
+
+Item {
+  id: root
+  required property var service
+  signal shortcutsRequested()
+  readonly property var preferences: service.clientSettings || ({})
+  readonly property bool customLayout: HomeLayout.custom(preferences)
+  readonly property var suggestions: service.homeSuggestions || ({})
+  function entries(key) {
+    if(key==="libraries")return service.sections
+    if(key==="continue")return service.continueItems
+    if(key==="nextUp")return service.nextUpHomeItems
+    return suggestions[key] || []
+  }
+  function categoryError(key) {
+    return key==="nextUp" ? service.nextUpHomeError : String((suggestions.errors||{})[key]||"")
+  }
+  function categoryNote(key) {
+    return key==="recommended" ? String(suggestions.recommendationNote||"") : ""
+  }
+  function categoryShown(key) {
+    if(preferences[HomeLayout.flags[key]]===false)return false
+    if(key==="recent")return service.sections.some(section=>section.recentlyAdded!==false)
+    return entries(key).length>0 || categoryError(key)!=="" || categoryNote(key)!==""
+  }
+  readonly property bool extraRowsShown: ["recommended","because","favorites","unwatched"].some(key=>categoryShown(key))
+  Flickable {
+    id: homeScroll
+    anchors.fill: parent
+    contentWidth: width
+    contentHeight: layout.height
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+    FastScroll { flickable: homeScroll }
+    Column {
+      id: layout
+      width: parent.width
+      spacing: Style.space(24)
+      Row {
+        spacing: Style.space(8)
+        Button {
+          objectName: "homeRefresh"
+          text: root.service.loading ? "Refreshing…" : "Refresh"
+          bordered: true
+          onClicked: if (!root.service.loading) {root.service.refreshBranding();root.service.refresh()}
+        }
+        Button {
+          objectName: "finarchyShortcutHelpButton"
+          text: qsTr("Shortcuts")
+          bordered: true
+          onClicked: root.shortcutsRequested()
+        }
+      }
+      Text {
+        visible: root.service.loading
+        text: "Loading…"
+        color: Commons.Color.muted
+        font.family: Style.fontFamily
+      }
+      Text {
+        width: parent.width
+        visible: root.service.lastError !== ""
+        text: root.service.lastError
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        color: Commons.Color.urgent
+        font.family: Style.fontFamily
+      }
+      MediaRow {
+        objectName: "finarchyContinueFirst"
+        width: parent.width
+        visible: !root.customLayout && root.preferences.showContinue !== false && root.preferences.continueFirst === true && root.service.continueItems.length > 0
+        service: root.service
+        heading: "Continue watching"
+        entries: visible ? root.service.continueItems : []
+        landscape: true
+        showResume: true
+        onSelected: entry => root.service.inspect(entry)
+      }
+      MediaRow {
+        objectName: "finarchyNextUpFirst"
+        width: parent.width
+        visible: !root.customLayout && root.preferences.showNextUp!==false && root.preferences.continueFirst === true && root.service.nextUpHomeItems.length > 0
+        service: root.service
+        heading: qsTr("Next Up")
+        entries: visible ? root.service.nextUpHomeItems : []
+        landscape: true
+        onSelected: entry => root.service.inspect(entry)
+      }
+      DetailText {
+        objectName: "homeNextUpErrorFirst"
+        width: parent.width
+        visible: !root.customLayout && root.preferences.showNextUp!==false && root.preferences.continueFirst === true && root.service.nextUpHomeError !== ""
+        text: qsTr("Next Up could not be loaded. Refresh Home to try again.")
+        color: Commons.Color.urgent
+      }
+      MediaRow {
+        objectName: "finarchyLibrariesRow"
+        width: parent.width
+        visible: !root.customLayout && root.preferences.showLibraries !== false
+        service: root.service
+        heading: "My libraries"
+        entries: root.service.sections
+        libraries: true
+        onSelected: entry => root.service.browse(entry, false)
+      }
+      MediaRow {
+        objectName: "finarchyContinueAfterLibraries"
+        width: parent.width
+        visible: !root.customLayout && root.preferences.showContinue !== false && root.preferences.continueFirst !== true && root.service.continueItems.length > 0
+        service: root.service
+        heading: "Continue watching"
+        entries: visible ? root.service.continueItems : []
+        landscape: true
+        showResume: true
+        onSelected: entry => root.service.inspect(entry)
+      }
+      MediaRow {
+        objectName: "finarchyNextUpAfterContinue"
+        width: parent.width
+        visible: !root.customLayout && root.preferences.showNextUp!==false && root.preferences.continueFirst !== true && root.service.nextUpHomeItems.length > 0
+        service: root.service
+        heading: qsTr("Next Up")
+        entries: visible ? root.service.nextUpHomeItems : []
+        landscape: true
+        onSelected: entry => root.service.inspect(entry)
+      }
+      DetailText {
+        objectName: "homeNextUpErrorAfterContinue"
+        width: parent.width
+        visible: !root.customLayout && root.preferences.showNextUp!==false && root.preferences.continueFirst !== true && root.service.nextUpHomeError !== ""
+        text: qsTr("Next Up could not be loaded. Refresh Home to try again.")
+        color: Commons.Color.urgent
+      }
+      Repeater {
+        model: root.customLayout ? HomeLayout.order(root.preferences) : ["recommended","because","favorites","unwatched","recent"]
+        Column {
+          id:category
+          required property string modelData
+          objectName:"finarchyHomeCategory_"+modelData
+          width:layout.width
+          spacing:Style.space(12)
+          visible:root.categoryShown(modelData)
+          MediaRow {
+            objectName:"finarchyHomeRow_"+category.modelData
+            width:parent.width
+            visible:category.modelData!=="recent"&&root.entries(category.modelData).length>0
+            heading:category.modelData==="because" && root.suggestions.becauseTitle
+              ? qsTr("Because you watched %1").arg(root.suggestions.becauseTitle) : HomeLayout.title(category.modelData)
+            service:root.service
+            entries:visible?root.entries(category.modelData):[]
+            libraries:category.modelData==="libraries"
+            showResume:category.modelData==="continue"
+            landscape:["continue","nextUp"].indexOf(category.modelData)!==-1
+            onSelected:entry=>category.modelData==="libraries"?root.service.browse(entry,false):root.service.inspect(entry)
+          }
+          Repeater {
+            model:category.modelData==="recent"?root.service.sections.filter(section=>section.recentlyAdded!==false):[]
+            MediaRow {
+              required property var modelData
+              width:layout.width
+              heading:qsTr("Recently added · %1").arg(modelData.name)
+              service:root.service
+              entries:modelData.items
+              onSelected:entry=>root.service.inspect(entry)
+            }
+          }
+          DetailText {
+            width:parent.width
+            visible:root.categoryError(category.modelData)!==""
+            text:HomeLayout.title(category.modelData)+": "+root.categoryError(category.modelData)
+            color:Commons.Color.urgent
+          }
+          DetailText {
+            width:parent.width
+            visible:root.categoryNote(category.modelData)!==""
+            text:root.categoryNote(category.modelData)
+            color:Commons.Color.muted
+          }
+        }
+      }
+      DetailText {
+        visible:root.service.suggestionsBusy===true
+        text:qsTr("Loading suggestions…")
+        color:Commons.Color.muted
+      }
+      DetailText {
+        width: parent.width
+        visible: !root.service.loading && !root.extraRowsShown && (root.customLayout
+          ? !HomeLayout.keys.some(key=>root.categoryShown(key))
+          : root.preferences.showLibraries === false && root.preferences.showContinue === false && root.preferences.showRecent === false && (root.preferences.showNextUp===false || root.service.nextUpHomeItems.length === 0 && root.service.nextUpHomeError === ""))
+        text: qsTr("All Home sections are hidden. Use Profile → All settings → Home to show them again.")
+        color: Commons.Color.muted
+      }
+    }
+  }
+}

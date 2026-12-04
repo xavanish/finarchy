@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Explicit setup; never downloads a binary, installs packages or restarts the shell.
+set -euo pipefail
+ROOT="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+ID=io.github.xavanish.finarchy
+CARGO="${CARGO:-cargo}"
+PLUGIN_DIR="${PLUGIN_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins}"
+TARGET="$PLUGIN_DIR/$ID"
+
+fail() { printf 'Finarchy: %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || fail "Missing $1. Install the documented prerequisites; setup never installs packages automatically."; }
+usage() {
+  printf '%s\n' 'Usage: scripts/finarchy-setup check|build|install|link|unlink' \
+    '  check    Check build/runtime prerequisites without changing your profile.' \
+    '  build    Build the locked release backend; no installation or shell access.' \
+    '  install  Check prerequisites, build, and atomically replace bin/finarchy.' \
+    '  install-prebuilt FILE SHA256  Install a verified x86-64 build for this exact checkout.' \
+    '  link     Validate, link this built checkout and enable it in Omarchy.' \
+    "  unlink   Disable/remove only this checkout's symlink; retain all user data." \
+    'No action restarts the shell. Resolve playback, downloads and drafts before updates/unlink.'
+}
+check_runtime() {
+  for command in omarchy omarchy-shell quickshell qmake6; do need "$command"; done
+  local qml plugins kit
+  qml="$(qmake6 -query QT_INSTALL_QML)" || fail 'Cannot locate Qt QML modules.'
+  plugins="$(qmake6 -query QT_INSTALL_PLUGINS)" || fail 'Cannot locate Qt plugins.'
+  [[ "$qml" = /* && "$plugins" = /* ]] || fail 'Qt returned invalid installation paths.'
+  [[ -f "$qml/Quickshell/qmldir" ]] || fail 'Quickshell QML module is missing.'
+  [[ -f "$qml/QtMultimedia/qmldir" ]] || fail 'Qt Multimedia QML module is missing.'
+  [[ -f "$plugins/multimedia/libffmpegmediaplugin.so" ]] || fail 'Qt FFmpeg backend is missing (qt6-multimedia-ffmpeg on Arch).'
+  kit="${OMARCHY_PATH:-/usr/share/omarchy}/shell"
+  [[ -f "$kit/Ui/KeyboardPanel.qml" && -d "$kit/Commons" ]] || fail 'Omarchy shell kit is missing or too old (KeyboardPanel required).'
+  if ! command -v secret-tool >/dev/null 2>&1; then
+    printf '%s\n' 'Note: secret-tool unavailable; Finarchy will use its private-file token fallback.'
+  fi
+  printf '%s\n' 'Prerequisite checks passed. This is not a clean-desktop/playback compatibility test.'
+}
+check() {
+  need "$CARGO"
+  need cc
+  check_runtime
+}
+build() {
+  need "$CARGO"
+  "$CARGO" build --release --locked --manifest-path "$ROOT/Cargo.toml" --target-dir "$ROOT/target"
+}
+# Subshell keeps the cleanup variable alive for EXIT even when set -e unwinds.
+replace_backend() (
+  local source="$1" expected="${2:-}" digest
+  [[ ! -L "$ROOT/bin" ]] || fail 'Refusing to install through a symlinked bin directory.'
+  mkdir -p "$ROOT/bin"
+  temporary="$(mktemp "$ROOT/bin/.finarchy-install.XXXXXX")"
+  trap 'rm -f -- "$temporary"' EXIT
+  install -m755 -- "$source" "$temporary"
+  if [[ -n "$expected" ]]; then
+    digest="$(sha256sum < "$temporary")"
+    [[ "${digest%% *}" = "$expected" ]] || fail 'Backend SHA-256 does not match the reviewed build. The installed backend was not replaced.'
+  fi
+  mv -fT -- "$temporary" "$ROOT/bin/finarchy"
+  trap - EXIT
+  printf '%s\n' 'Backend installed atomically. An already-running backend keeps its old executable.' \
+    'No shell restart was requested. Reload code only after playback/recovery/downloads/drafts are safe.'
+)
+install_backend() {
+  check
+  build
+  [[ -x "$ROOT/target/release/finarchy" ]] || fail 'Build did not produce an executable backend.'
+  replace_backend "$ROOT/target/release/finarchy"
+}
+install_prebuilt() {
+  local source="$1" expected="$2" commit changes
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || fail 'Provide the reviewed 64-character lowercase SHA-256.'
+  [[ -f "$source" && ! -L "$source" ]] || fail 'Provide the extracted backend file, not a zip or symlink.'
+  [[ "$(uname -s):$(uname -m)" = Linux:x86_64 ]] || fail 'Prebuilt backends currently support only Linux x86-64; use the source install.'
+  need git
+  need sha256sum
+  [[ "$(git -C "$ROOT" rev-parse --show-toplevel)" = "$ROOT" ]] || fail 'Install from the matching Git checkout.'
+  commit="$(git -C "$ROOT" rev-parse --verify HEAD)" || fail 'Cannot identify the source commit.'
+  [[ "${source##*/}" = "finarchy-linux-x86_64-$commit" ]] || fail 'The backend filename does not match this checkout commit.'
+  changes="$(git -C "$ROOT" status --porcelain --untracked-files=no)" || fail 'Cannot verify the checkout.'
+  [[ -z "$changes" ]] || fail 'Tracked files differ from this checkout commit. Use a clean checkout for the prebuilt backend.'
+  check_runtime
+  replace_backend "$source" "$expected"
+}
+owned_link() { [[ -L "$TARGET" && "$(readlink -f -- "$TARGET" || true)" = "$ROOT" ]]; }
+link_plugin() {
+  need omarchy; need omarchy-shell; need jq; need timeout
+  [[ -x "$ROOT/bin/finarchy" ]] || fail 'Backend is missing. Follow the README for a source or verified prebuilt installation before linking/enabling.'
+  [[ "$PLUGIN_DIR" = /* ]] || fail 'PLUGIN_DIR must be absolute.'
+  if owned_link; then
+    printf '%s\n' 'This checkout is already linked; no enable/rescan or profile change requested.'
+    return
+  fi
+  [[ ! -e "$TARGET" && ! -L "$TARGET" ]] || fail 'Plugin destination already exists and is not this checkout. Nothing was replaced.'
+  omarchy plugin validate "$ROOT"
+  mkdir -p -- "$PLUGIN_DIR"
+  # -T prevents a raced-in directory from receiving an unintended nested symlink.
+  ln -sT -- "$ROOT" "$TARGET"
+  if ! omarchy-shell shell rescanPlugins; then
+    fail 'Link created, but shell rescan failed. Keep the link; inspect the shell before manually enabling. No restart was attempted.'
+  fi
+  local found=false confirmed=false attempt enable_output
+  for attempt in {1..40}; do
+    if omarchy plugin list --json | jq -e --arg id "$ID" 'any(.[]; .id == $id)' >/dev/null; then found=true; break; fi
+    sleep 0.1
+  done
+  [[ "$found" = true ]] || fail 'Link created but plugin discovery timed out. Inspect before manually enabling.'
+  owned_link || fail 'Plugin link changed during discovery; enable was not requested.'
+  if enable_output="$(omarchy plugin enable "$ID" 2>&1)"; then
+    [[ -z "$enable_output" ]] || printf '%s\n' "$enable_output"
+  else
+    # A missing IPC reply does not tell us whether the shell applied enable.
+    # Read the inventory again; never replay the write to resolve ambiguity.
+    for attempt in {1..5}; do
+      owned_link || fail 'Plugin link changed during enable; the result could not be verified.'
+      if timeout 2s omarchy plugin list --json | jq -es --arg id "$ID" '
+        length == 1 and (.[0] | type == "array" and
+          ([.[] | select(.id == $id)] | length == 1 and .[0].enabled == true))
+      ' >/dev/null 2>&1; then
+        confirmed=true
+        break
+      fi
+      sleep 0.2
+    done
+    if [[ "$confirmed" != true ]]; then
+      [[ -z "$enable_output" ]] || printf '%s\n' "$enable_output" >&2
+      fail 'Link created/discovered, but enable failed or its result is uncertain. The plugin may already be enabled. The link was retained; inspect actual plugin state before retrying. No rollback or restart was attempted.'
+    fi
+  fi
+  owned_link || fail 'Plugin link changed during enable; the result could not be verified.'
+  if [[ "$confirmed" = true ]]; then
+    printf '%s\n' 'Omarchy did not acknowledge enable; its plugin inventory confirms Finarchy is enabled.'
+  fi
+  printf 'Linked and enabled %s. No shell restart was requested.\n' "$ID"
+}
+unlink_plugin() {
+  [[ "$PLUGIN_DIR" = /* ]] || fail 'PLUGIN_DIR must be absolute.'
+  if [[ ! -e "$TARGET" && ! -L "$TARGET" ]]; then printf '%s\n' 'No plugin link to remove.'; return; fi
+  owned_link || fail "Refusing to disable/remove a directory or another checkout's plugin link."
+  need omarchy
+  if ! omarchy plugin disable "$ID"; then
+    fail 'Disable failed or its result is uncertain. The link was retained; inspect actual plugin state before retrying.'
+  fi
+  # Do not remove a target changed concurrently by another installer.
+  owned_link || fail 'Plugin link changed during disable; it was not removed.'
+  rm -- "$TARGET"
+  printf '%s\n' 'Plugin link removed. Credentials, settings, progress and checkout were not deleted.'
+}
+if [[ "${1:-}" = install-prebuilt ]]; then
+  [[ $# = 3 ]] || { usage >&2; exit 2; }
+  install_prebuilt "$2" "$3"
+  exit
+fi
+[[ $# = 1 ]] || { usage >&2; exit 2; }
+case "$1" in
+  check) check ;;
+  build) build ;;
+  install) install_backend ;;
+  link) link_plugin ;;
+  unlink) unlink_plugin ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

@@ -1,0 +1,1279 @@
+//! Finarchy backend.
+//!
+//! One JSON object per line on stdin, one JSON object per line on stdout.
+//! Requests carry an `id`; replies carry the same `id`. Notifications
+//! (no `id`) report state the UI did not ask for.
+//!
+//!   {"jsonrpc":"2.0","id":"1","method":"status","params":{}}
+//!   {"jsonrpc":"2.0","id":"1","result":{...}}
+//!   {"jsonrpc":"2.0","method":"playback.changed","params":{"playing":false}}
+//!
+//! Deliberately small: no async runtime, no database, no image cache.
+
+mod account;
+mod actions;
+mod branding;
+mod client_settings;
+mod connections;
+mod dashboard;
+mod details;
+mod discovery;
+mod libraries;
+mod local_store;
+mod media;
+mod next_up;
+mod playback;
+mod plugins;
+mod policy;
+mod preferences;
+mod profile;
+mod recommendations;
+mod servers;
+mod streaming;
+mod tasks;
+mod users;
+use details::{details, fetch_item, subtitle, user_data};
+
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+const CLIENT: &str = "Finarchy";
+const DEVICE: &str = "Omarchy";
+const DEVICE_ID: &str = "omarchy-finarchy";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const KEYRING_SERVICE: &str = "finarchy";
+const KEYRING_ACCOUNT: &str = "access_token";
+
+// ---------------------------------------------------------------- output
+
+fn stdout_handle() -> &'static Arc<Mutex<io::Stdout>> {
+    static OUT: OnceLock<Arc<Mutex<io::Stdout>>> = OnceLock::new();
+    OUT.get_or_init(|| Arc::new(Mutex::new(io::stdout())))
+}
+
+fn send(value: Value) {
+    let out = stdout_handle();
+    if let Ok(mut handle) = out.lock() {
+        let _ = writeln!(handle, "{value}");
+        let _ = handle.flush();
+    }
+}
+
+fn reply(id: &Value, result: Value) {
+    send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+}
+
+fn reply_error(id: &Value, message: &str) {
+    send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": message}}));
+}
+
+fn notify(method: &str, params: Value) {
+    send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+}
+
+// ---------------------------------------------------------------- paths
+
+fn config_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("finarchy")
+}
+
+fn data_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("finarchy")
+}
+
+fn config_path() -> PathBuf {
+    config_dir().join("config.json")
+}
+
+fn token_path(scope: &str) -> PathBuf {
+    data_dir().join(if scope.is_empty() {
+        "token".into()
+    } else {
+        format!("token-{}", local_store::digest(scope))
+    })
+}
+fn token_account(scope: &str) -> String {
+    if scope.is_empty() {
+        KEYRING_ACCOUNT.into()
+    } else {
+        format!("{KEYRING_ACCOUNT}:{}", local_store::digest(scope))
+    }
+}
+
+// ---------------------------------------------------------------- config
+
+#[derive(Default, Clone)]
+struct Config {
+    server: String,
+    user_id: String,
+    user_name: String,
+    local_server: String,
+    remote_server: String,
+    server_id: String,
+    device_id: String,
+}
+
+impl Config {
+    fn load() -> Config {
+        let Ok(text) = std::fs::read_to_string(config_path()) else {
+            return Config::default();
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            return Config::default();
+        };
+        Config {
+            server: string_of(&value, "server"),
+            user_id: string_of(&value, "userId"),
+            user_name: string_of(&value, "userName"),
+            local_server: string_of(&value, "localServer"),
+            remote_server: string_of(&value, "remoteServer"),
+            server_id: string_of(&value, "serverId"),
+            device_id: string_of(&value, "deviceId"),
+        }
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let dir = config_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {dir:?}: {e}"))?;
+        let body = json!({
+            "server": self.server,
+            "userId": self.user_id,
+            "userName": self.user_name,
+            "localServer": self.local_server,
+            "remoteServer": self.remote_server,
+            "serverId": self.server_id,
+            "deviceId": self.device_id,
+        });
+        // Existing config format stays backward-compatible; new files are private.
+        let path = config_path();
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
+            return Err("Refusing an unsafe config destination.".into());
+        }
+        let temp = dir.join(format!(".config-{}.tmp", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let result = (|| {
+            let mut file = options
+                .open(&temp)
+                .map_err(|_| "Cannot create private configuration.")?;
+            file.write_all(format!("{body}\n").as_bytes())
+                .and_then(|_| file.sync_all())
+                .map_err(|_| "Cannot save configuration.")?;
+            std::fs::rename(&temp, &path).map_err(|_| "Cannot publish configuration.")?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(temp);
+        }
+        result
+    }
+}
+
+fn string_of(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+// ---------------------------------------------------------------- token
+
+/// The token lives in the Secret Service when possible. A 0600 file is the
+/// fallback for machines with no keyring, and is never written when the
+/// keyring answered.
+fn valid_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 4096
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+fn load_token(scope: &str) -> Option<String> {
+    // A fallback file only exists after keyring storage failed. It must win
+    // over an older keyring entry; successful keyring saves remove the file.
+    let path = token_path(scope);
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => {
+            if !metadata.is_file() || metadata.len() > 4096 {
+                return None;
+            }
+            return std::fs::read_to_string(path)
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| valid_token(t));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+    if let Ok(output) = Command::new("secret-tool")
+        .args([
+            "lookup",
+            "service",
+            KEYRING_SERVICE,
+            "account",
+            &token_account(scope),
+        ])
+        .output()
+    {
+        if output.status.success() {
+            let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if valid_token(&token) {
+                return Some(token);
+            }
+        }
+    }
+    None
+}
+
+fn save_token(scope: &str, token: &str) -> Result<(), String> {
+    let mut child = Command::new("secret-tool")
+        .args([
+            "store",
+            "--label",
+            "Finarchy session",
+            "service",
+            KEYRING_SERVICE,
+            "account",
+            &token_account(scope),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
+        .filter(|_| true);
+
+    let stored = match child.as_mut() {
+        Some(child) => {
+            if let Some(stdin) = child.stdin.as_mut() {
+                let _ = stdin.write_all(token.as_bytes());
+            }
+            child.wait().map(|s| s.success()).unwrap_or(false)
+        }
+        None => false,
+    };
+
+    if stored {
+        let _ = std::fs::remove_file(token_path(scope));
+        return Ok(());
+    }
+
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {dir:?}: {e}"))?;
+    let path = token_path(scope);
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
+        return Err("Refusing an unsafe credential destination.".into());
+    }
+    let temporary = dir.join(format!(".credential-{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = (|| {
+        let mut file = options
+            .open(&temporary)
+            .map_err(|_| "Cannot create private credentials.")?;
+        file.write_all(token.as_bytes())
+            .and_then(|_| file.sync_all())
+            .map_err(|_| "Cannot save credentials.")?;
+        std::fs::rename(&temporary, &path).map_err(|_| "Cannot publish credentials.")?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
+}
+
+fn clear_token(scope: &str) {
+    let _ = Command::new("secret-tool")
+        .args([
+            "clear",
+            "service",
+            KEYRING_SERVICE,
+            "account",
+            &token_account(scope),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = std::fs::remove_file(token_path(scope));
+}
+
+// ---------------------------------------------------------------- http
+
+fn http_error(error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(401, _) | ureq::Error::Status(403, _) => {
+            "Wrong user name or password.".to_string()
+        }
+        ureq::Error::Status(400, _) => {
+            "The server rejected the request (400). Check the address points at Jellyfin itself."
+                .to_string()
+        }
+        ureq::Error::Status(code, _) => format!("The server answered {code}."),
+        ureq::Error::Transport(transport) => format!("Cannot reach the server: {transport}"),
+    }
+}
+
+fn http_get(url: &str, token: &str) -> Result<Value, String> {
+    // Jellyfin 12 dropped `X-Emby-Token` and query-string tokens for API
+    // endpoints; only the Authorization header is accepted there.
+    let authorization = format!("MediaBrowser Token=\"{token}\"");
+    let response = ureq::get(url)
+        .set("Authorization", &authorization)
+        .set("Accept", "application/json")
+        .timeout(Duration::from_secs(20))
+        .call()
+        .map_err(|error| match error {
+            ureq::Error::Status(401, _) => "Your session expired. Sign in again.".to_string(),
+            ureq::Error::Status(403, _) => "This account cannot view that.".to_string(),
+            other => http_error(other),
+        })?;
+    response
+        .into_json::<Value>()
+        .map_err(|e| format!("bad response: {e}"))
+}
+
+fn http_post(url: &str, body: &Value, device_id: &str) -> Result<Value, String> {
+    // Jellyfin 12 no longer accepts the legacy `X-Emby-Authorization` header on
+    // this endpoint; it answers 400 "Error processing request". `Authorization`
+    // with the MediaBrowser scheme works on 10.9 and newer.
+    let authorization = format!(
+        "MediaBrowser Client=\"{CLIENT}\", Device=\"{DEVICE}\", DeviceId=\"{device_id}\", Version=\"{VERSION}\""
+    );
+    let response = ureq::AgentBuilder::new()
+        .redirects(0)
+        .build()
+        .post(url)
+        .set("Authorization", &authorization)
+        .set("Accept", "application/json")
+        .timeout(Duration::from_secs(20))
+        .send_json(body.clone())
+        .map_err(http_error)?;
+    if !(200..300).contains(&response.status()) {
+        return Err("Sign-in redirects are not followed. Use the final Jellyfin address.".into());
+    }
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(256 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Could not read sign-in response.")?;
+    if bytes.len() > 256 * 1024 {
+        return Err("Sign-in response exceeded its size limit.".into());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "Jellyfin returned invalid sign-in data.".into())
+}
+
+fn normalize_server(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("Enter your Jellyfin address.".into());
+    }
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("The address must start with http:// or https://".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+// ---------------------------------------------------------------- state
+
+#[derive(Clone)]
+struct Playing {
+    item_id: String,
+    title: String,
+    media_source_id: String,
+    subtitles: Vec<Value>,
+    play_session_id: String,
+    runtime_ticks: u64,
+}
+
+#[derive(Clone)]
+struct State {
+    config: Config,
+    token: Option<String>,
+    playing: Option<Playing>,
+    reporter: Arc<playback::Reporter>,
+    switching: servers::Switching,
+    temporary: Option<TemporarySession>,
+    temporary_reporters: Vec<TemporaryReporter>,
+}
+
+#[derive(Clone)]
+struct TemporaryReporter {
+    selected: String,
+    device_id: String,
+    reporter: Arc<playback::Reporter>,
+}
+
+#[derive(Clone)]
+struct TemporarySession {
+    selected: String,
+    saved_config: Config,
+    saved_reporter: Arc<playback::Reporter>,
+}
+
+impl State {
+    fn configured(&self) -> bool {
+        !self.config.server.is_empty() && !self.config.user_id.is_empty() && self.token.is_some()
+    }
+
+    fn saved_config(&self) -> &Config {
+        self.temporary
+            .as_ref()
+            .map_or(&self.config, |session| &session.saved_config)
+    }
+
+    fn leave_temporary(&mut self) {
+        if let Some(session) = self.temporary.take() {
+            self.reporter = session.saved_reporter;
+            self.config = session.saved_config;
+            self.token = None;
+        }
+    }
+}
+
+fn mpv_available() -> bool {
+    Command::new("mpv")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+// ---------------------------------------------------------------- methods
+
+fn status(state: &State) -> Value {
+    let native = if state.configured() {
+        client_settings::load(state)
+    } else {
+        Ok(client_settings::defaults())
+    };
+    json!({
+        "clientSettings": native.as_ref().ok(),
+        "clientSettingsError": native.as_ref().err(),
+        "configured": state.configured(),
+        "server": state.config.server,
+        "userName": state.config.user_name,
+        "userId": state.config.user_id,
+        "temporaryConnectionId": state.temporary.as_ref().map(|session| &session.selected),
+        "playbackSync": state.reporter.status(&state.config),
+        "servers": servers::settings(state),
+        "connections": connections::list(state).ok(),
+        "connectionError": connections::list(state).err(),
+        "mpv": mpv_available(),
+        "playing": state.playing.as_ref().map(|p| json!({
+            "itemId": p.item_id,
+            "title": p.title,
+        })),
+    })
+}
+
+fn login(state: &mut State, params: &Value) -> Result<Value, String> {
+    state.switching.invalidate();
+    let server = servers::address(&normalize_server(&string_of(params, "server"))?)?;
+    let selected = string_of(params, "connectionId");
+    let selected = if selected.is_empty() {
+        state
+            .temporary
+            .as_ref()
+            .map_or("", |session| session.selected.as_str())
+    } else {
+        &selected
+    };
+    let (mut entry, temporary) = connections::prepare_login(state, &server, selected)?;
+    let revision = connections::revision(state)?;
+    let temporary_reporter = state
+        .temporary_reporters
+        .iter()
+        .find(|item| temporary && item.selected == entry.id)
+        .cloned();
+    let device_id = if let Some(item) = &temporary_reporter {
+        item.device_id.clone()
+    } else if temporary {
+        if state.temporary_reporters.len() >= 5 {
+            return Err("Restart Finarchy before opening another temporary connection.".into());
+        }
+        connections::temporary_device_id()?
+    } else {
+        entry.login_device_id()?
+    };
+    let observed_server_id = servers::identity(&server)?;
+    if !entry.config.server_id.is_empty()
+        && !servers::same(&observed_server_id, &entry.config.server_id)
+    {
+        return Err(if temporary {
+            "That address belongs to a different Jellyfin server than the selected entry. Check the address or choose a different server."
+        } else {
+            "A different Jellyfin server answers at this saved address. Remove and add it explicitly before signing in."
+        }.into());
+    }
+    let user = string_of(params, "user");
+    let password = string_of(params, "password");
+    if user.trim().is_empty() {
+        return Err("Enter your Jellyfin user name.".into());
+    }
+
+    let url = format!("{server}/Users/AuthenticateByName");
+    let body = json!({"Username": user, "Pw": password});
+    let response = http_post(&url, &body, &device_id)?;
+
+    let token = string_of(&response, "AccessToken");
+    if !valid_token(&token) {
+        return Err("The server did not return a valid session token.".into());
+    }
+    let user_id = response
+        .get("User")
+        .and_then(|u| u.get("Id"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let user_name = response
+        .get("User")
+        .and_then(|u| u.get("Name"))
+        .and_then(Value::as_str)
+        .unwrap_or(&user)
+        .to_string();
+
+    if !media::valid_id(&user_id) {
+        return Err("The server did not return a valid account identity.".into());
+    }
+    let claimed_server_id = string_of(&response["User"], "ServerId");
+    if !claimed_server_id.is_empty() && !servers::same(&claimed_server_id, &observed_server_id) {
+        return Err(
+            "The authenticated server identity did not match. No saved connection was replaced."
+                .into(),
+        );
+    }
+    let next = Config {
+        server,
+        user_id,
+        user_name,
+        server_id: observed_server_id,
+        device_id,
+        ..Config::default()
+    };
+    entry.config = next.clone();
+    let _lock = connections::write_lock()?;
+    if connections::revision(state)? != revision {
+        return Err("The saved server list changed during sign-in. Nothing was replaced; refresh and try again.".into());
+    }
+    if temporary {
+        stop(state);
+        state.leave_temporary();
+        // Readers and switch cancellation can retain a reporter. Reuse one
+        // writer per temporary journal namespace even after leaving the route.
+        let reporter = if let Some(item) = temporary_reporter {
+            item.reporter.activate(&next, Some(&token));
+            item.reporter
+        } else {
+            let reporter = Arc::new(playback::Reporter::temporary(
+                &next,
+                Some(&token),
+                &entry.id,
+            ));
+            state.temporary_reporters.push(TemporaryReporter {
+                selected: entry.id.clone(),
+                device_id: next.device_id.clone(),
+                reporter: reporter.clone(),
+            });
+            reporter
+        };
+        state.temporary = Some(TemporarySession {
+            selected: entry.id,
+            saved_config: state.config.clone(),
+            saved_reporter: std::mem::replace(&mut state.reporter, reporter),
+        });
+        state.config = next;
+        state.token = Some(token);
+        return Ok(status(state));
+    }
+    let previous_token = load_token(entry.scope());
+    let saved = (|| {
+        save_token(entry.scope(), &token)?;
+        entry.config.save()?;
+        connections::remember_login(state, &entry)
+    })();
+    if let Err(error) = saved {
+        let credential_restore = if let Some(previous) = previous_token {
+            save_token(entry.scope(), &previous)
+        } else {
+            clear_token(entry.scope());
+            Ok(())
+        };
+        let config_restore = state.saved_config().save();
+        if credential_restore.is_err() || config_restore.is_err() {
+            clear_token(entry.scope());
+            state.token = None;
+            return Err("Sign-in storage failed and the previous session could not be safely restored. Check local storage before signing in again.".into());
+        }
+        return Err(error);
+    }
+    stop(state);
+    state.leave_temporary();
+    state.config = entry.config;
+    state.token = Some(token);
+    state
+        .reporter
+        .activate(&state.config, state.token.as_deref());
+    Ok(status(state))
+}
+
+fn logout(state: &mut State) -> Value {
+    state.switching.invalidate();
+    stop(state);
+    state.reporter.sign_out(&state.config);
+    if state.temporary.is_some() {
+        state.leave_temporary();
+        return status(state);
+    }
+    if let Err(error) = connections::sign_out(state) {
+        // Do not retain a usable current credential after a requested sign out.
+        if let Ok(scope) = connections::active_scope(&state.config) {
+            clear_token(&scope);
+        }
+        state.token = None;
+        return json!({"configured":false,"server":state.config.server,"connectionError":format!("Signed out of this window, but the saved login could not be fully cleared: {error}")});
+    }
+    state.token = None;
+    status(state)
+}
+
+fn resume_items(state: &State, limit: u64) -> Result<Vec<Value>, String> {
+    let token = state.token.as_deref().unwrap_or_default();
+    let fields = "ProductionYear,RunTimeTicks,SeriesName,ParentIndexNumber,IndexNumber,PrimaryImageAspectRatio,SeriesPrimaryImage";
+    let url = format!(
+        "{}/Users/{}/Items/Resume?Limit={}&MediaTypes=Video&Fields={}&ImageTypeLimit=1&EnableImageTypes=Primary,Thumb,Backdrop",
+        state.config.server, state.config.user_id, limit, fields
+    );
+    let response = http_get(&url, token)?;
+    Ok(response
+        .get("Items")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().map(|item| present_item(state, item)).collect())
+        .unwrap_or_default())
+}
+
+fn continue_watching(state: &State, params: &Value) -> Result<Value, String> {
+    if !state.configured() {
+        return Err("Not signed in.".into());
+    }
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(12)
+        .clamp(1, 40);
+    Ok(json!({ "items": resume_items(state, limit)? }))
+}
+
+fn is_live_tv(item: &Value) -> bool {
+    string_of(item, "CollectionType").eq_ignore_ascii_case("livetv")
+        || [
+            "livetv",
+            "tvchannel",
+            "tvprogram",
+            "livetvchannel",
+            "livetvprogram",
+        ]
+        .contains(&string_of(item, "Type").to_ascii_lowercase().as_str())
+}
+
+/// The home screen: keep every accessible library, but exclude Live TV from
+/// Recently Added for all accounts (without modifying any profile settings).
+fn home(state: &State, params: &Value) -> Result<Value, String> {
+    if !state.configured() {
+        return Err("Not signed in.".into());
+    }
+    let token = state.token.as_deref().unwrap_or_default();
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(12)
+        .clamp(1, 30);
+
+    let views_url = format!(
+        "{}/Users/{}/Views",
+        state.config.server, state.config.user_id
+    );
+    let views = http_get(&views_url, token)?;
+    let libraries = views
+        .get("Items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let fields = "ProductionYear,RunTimeTicks,SeriesName,ParentIndexNumber,IndexNumber,PrimaryImageAspectRatio,SeriesPrimaryImage";
+    let mut sections = Vec::new();
+    for view in libraries {
+        let id = string_of(&view, "Id");
+        let name = string_of(&view, "Name");
+        if id.is_empty() {
+            continue;
+        }
+        let recently_added = !is_live_tv(&view);
+        let latest = if recently_added {
+            let url = format!(
+                "{}/Users/{}/Items/Latest?ParentId={}&Limit={}&Fields={}&GroupItems=true&ExcludeItemTypes=TvChannel,TvProgram",
+                state.config.server, state.config.user_id, id, limit, fields
+            );
+            http_get(&url, token)?
+        } else {
+            json!([])
+        };
+        let items: Vec<Value> = latest
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter(|item| !is_live_tv(item))
+                    .map(|item| present_item(state, item))
+                    .collect()
+            })
+            .unwrap_or_default();
+        sections.push(json!({
+            "id": id,
+            "name": name,
+            "image": present_item(state, &view)["image"],
+            "images": media::image_urls(state, &view, true),
+            "items": items,
+            "recentlyAdded": recently_added,
+        }));
+    }
+
+    let continue_items = resume_items(state, 12)?;
+    let (next_up_items, next_up_error) = match next_up::home_items(state, limit) {
+        Ok(items) => (items, ""),
+        Err(_) => (
+            Vec::new(),
+            "Could not load Next Up. Refresh Home to try again.",
+        ),
+    };
+    Ok(json!({
+        "continue": continue_items,
+        "nextUp": next_up_items,
+        "nextUpError": next_up_error,
+        "libraries": sections,
+    }))
+}
+
+fn library(state: &State, params: &Value) -> Result<Value, String> {
+    discovery::library(state, params)
+}
+
+fn present_item(state: &State, item: &Value) -> Value {
+    let id = string_of(item, "Id");
+    let name = string_of(item, "Name");
+    let series = string_of(item, "SeriesName");
+    let season = item.get("ParentIndexNumber").and_then(Value::as_i64);
+    let episode = item.get("IndexNumber").and_then(Value::as_i64);
+    // Season details must not rely on SeriesName/title parsing for numbering.
+    // Missing/invalid metadata stays unknown rather than inventing S00E00.
+    let episode_code = if item["Type"] == "Episode" {
+        item["ParentIndexNumber"]
+            .as_u64()
+            .zip(item["IndexNumber"].as_u64())
+            .map(|(season, episode)| format!("S{season:02}E{episode:02}"))
+    } else {
+        None
+    };
+
+    let title = if series.is_empty() {
+        name.clone()
+    } else if string_of(item, "Type") != "Episode" {
+        format!("{series} · {name}")
+    } else {
+        format!(
+            "{series} · S{:02}E{:02}",
+            season.unwrap_or(0),
+            episode.unwrap_or(0)
+        )
+    };
+    let subtitle = if series.is_empty() {
+        String::new()
+    } else {
+        name.clone()
+    };
+
+    let runtime = item
+        .get("RunTimeTicks")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let position = item
+        .get("UserData")
+        .and_then(|u| u.get("PlaybackPositionTicks"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let progress = if runtime > 0 {
+        ((position as f64 / runtime as f64) * 100.0).round() as u64
+    } else {
+        0
+    };
+
+    let images = media::image_urls(state, item, false);
+    json!({
+        "id": id,
+        "type": item["Type"],
+        "container": item["Container"],
+        "name": name,
+        "seriesId": item["SeriesId"],
+        "seriesName": item["SeriesName"],
+        "episodeCode": episode_code,
+        "aspectRatio": item["PrimaryImageAspectRatio"],
+        "images": images,
+        "landscapeImages": media::image_urls(state, item, true),
+        "isFolder": item.get("IsFolder").and_then(Value::as_bool).unwrap_or(false),
+        "title": title,
+        "subtitle": subtitle,
+        "year": item.get("ProductionYear").and_then(Value::as_i64),
+        "played": item["UserData"]["Played"].as_bool().unwrap_or(false),
+        "favorite": item["UserData"]["IsFavorite"].as_bool().unwrap_or(false),
+        "progress": progress,
+        "positionTicks": position,
+        "minutesLeft": runtime.saturating_sub(position).div_ceil(600_000_000),
+        "image": images.first().cloned().unwrap_or_default(),
+    })
+}
+
+fn play(state: &mut State, params: &Value) -> Result<Value, String> {
+    let user = account::current_user(state)?;
+    if !servers::same(&string_of(&user, "Id"), &state.config.user_id)
+        || user["Policy"]["EnableMediaPlayback"] != true
+    {
+        return Err("This signed-in account cannot play media.".into());
+    }
+    let requested_id = string_of(params, "itemId");
+    if !media::valid_id(&requested_id) {
+        return Err("Invalid item to play.".into());
+    }
+    let requested = fetch_item(state, &requested_id)?;
+    if !servers::same(&string_of(&requested, "Id"), &requested_id) {
+        return Err("The requested item identity did not match.".into());
+    }
+    let is_season = requested["Type"] == "Season";
+    let is_series = requested["Type"] == "Series";
+    // Series poster Play is one action: resume/next unwatched, otherwise episode 1.
+    let mut restart_series = false;
+    let (item_id, item) = if is_season {
+        let first_id = next_up::season_first(state, &requested)?;
+        let first = fetch_item(state, &first_id)?;
+        if !next_up::season_episode(&first, &requested_id, &string_of(&requested, "SeriesId")) {
+            return Err("The first episode no longer belongs to this season.".into());
+        }
+        (first_id, first)
+    } else if is_series {
+        let episode_id = match next_up::series_continue(state, &requested_id)? {
+            Some(id) => id,
+            None => {
+                restart_series = true;
+                next_up::series_first(state, &requested_id)?
+            }
+        };
+        let episode = fetch_item(state, &episode_id)?;
+        if !next_up::series_episode(&episode, &requested_id) || episode["MediaType"] != "Video" {
+            return Err(
+                "The selected episode is no longer an accessible video in this TV show.".into(),
+            );
+        }
+        // A partially watched rewatch can retain Jellyfin's Played flag. Resume
+        // its positive position, but never silently restart a completed episode.
+        if !restart_series
+            && episode["UserData"]["Played"] == true
+            && episode["UserData"]["PlaybackPositionTicks"]
+                .as_u64()
+                .unwrap_or(0)
+                == 0
+        {
+            return Err(
+                "The continuation episode changed or was completed. Refresh and try again.".into(),
+            );
+        }
+        (episode_id, episode)
+    } else {
+        (requested_id, requested)
+    };
+    if !servers::same(&string_of(&item, "Id"), &item_id)
+        || item["MediaType"] != "Video"
+        || item["IsFolder"] == true
+    {
+        return Err("This item is not an accessible playable video.".into());
+    }
+    let sources = item.get("MediaSources").and_then(Value::as_array);
+    let source = sources.and_then(|sources| sources.first()).unwrap_or(&item);
+    let media_source_id = string_of(source, "Id");
+    let streams = source
+        .get("MediaStreams")
+        .or_else(|| item.get("MediaStreams"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let subtitles = media::subtitle_tracks(&streams);
+    let selected_subtitle = match params.get("subtitleIndex") {
+        Some(value) => {
+            let index = value.as_i64().ok_or("Invalid subtitle selection.")?;
+            if index != -1
+                && !subtitles
+                    .iter()
+                    .any(|track| track["index"].as_i64() == Some(index))
+            {
+                return Err("This subtitle track is no longer available. Refresh the item.".into());
+            }
+            index
+        }
+        None => media::default_subtitle(source, &streams),
+    };
+    let title = if is_season || is_series {
+        string_of(&present_item(state, &item), "title")
+    } else {
+        string_of(params, "title")
+    };
+    // Fetch user data at play time: another device may have advanced beyond
+    // the cached poster/details position. Only explicit Play from start resets it.
+    let runtime = item["RunTimeTicks"]
+        .as_u64()
+        .unwrap_or(0)
+        .min(i64::MAX as u64);
+    let mut position = if is_season || restart_series || (!is_series && params["fromStart"] == true)
+    {
+        0
+    } else {
+        item["UserData"]["PlaybackPositionTicks"]
+            .as_u64()
+            .unwrap_or(0)
+    };
+    if runtime > 0 && position >= runtime {
+        if is_series {
+            return Err("The continuation episode is already at its end. Refresh or choose an episode explicitly.".into());
+        }
+        position = 0;
+    }
+    let start_paused = params
+        .get("startPaused")
+        .map(|v| v.as_bool().ok_or("Invalid paused playback state."))
+        .transpose()?
+        .unwrap_or(false);
+    let start_volume = params
+        .get("startVolume")
+        .map(|v| {
+            v.as_u64()
+                .filter(|n| *n <= 100)
+                .ok_or("Invalid starting volume.")
+        })
+        .transpose()?;
+    if params["quality"].as_str().is_some_and(|q| q != "direct") && runtime == 0 {
+        return Err(
+            "Transcoding requires a finite video duration for safe resume and seeking.".into(),
+        );
+    }
+    let token = state.token.as_deref().unwrap_or_default().to_string();
+    let stream = streaming::prepare(state, &item_id, source, &streams, params, &user)?;
+
+    stop(state);
+
+    let play_session_id = stream.session_id.clone();
+    state.reporter.prepare(
+        &state.config,
+        &token,
+        &play_session_id,
+        &item_id,
+        &media_source_id,
+        runtime,
+        stream.transcoded,
+    )?;
+    // A transcode is negotiated only by an explicit quality choice.
+    let url = stream.url;
+    state.playing = Some(Playing {
+        item_id: item_id.clone(),
+        title: title.clone(),
+        media_source_id,
+        subtitles: subtitles.clone(),
+        play_session_id: play_session_id.clone(),
+        runtime_ticks: runtime,
+    });
+    Ok(json!({
+        "playing": true, "itemId": item_id, "title": title,
+        "url": url, "positionMs": position / 10_000, "playSessionId": play_session_id, "reportProgress": state.reporter.enabled(),
+        "subtitles": subtitles,
+        "type":item["Type"],"seriesId":item["SeriesId"],
+        "audioTracks": media::audio_tracks(&streams),
+        "defaultAudioIndex": stream.audio_index,"selectedAudioIndex":stream.audio_index,
+        "quality":stream.quality,"playMethod":if stream.transcoded{"Transcode"}else{"DirectPlay"},
+        "durationMs":runtime/10000,"timelineOriginMs":0,"startPaused":start_paused,"startVolume":start_volume,
+        "selectedSubtitle": selected_subtitle
+    }))
+}
+
+fn playback_segments(state: &State, params: &Value) -> Result<Value, String> {
+    let active = state
+        .playing
+        .as_ref()
+        .filter(|active| params["playSessionId"].as_str() == Some(&active.play_session_id))
+        .ok_or("Playback session has changed.")?;
+    let segments = servers::get(
+        &format!("{}/MediaSegments/{}", state.config.server, active.item_id),
+        state.token.as_deref(),
+    )?;
+    let markers: Vec<Value> = segments["Items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|segment| {
+            let kind = segment["Type"].as_str()?;
+            if !matches!(kind, "Intro" | "Recap" | "Outro")
+                || !servers::same(segment["ItemId"].as_str()?, &active.item_id)
+            {
+                return None;
+            }
+            let start = segment["StartTicks"].as_u64()?;
+            let end = segment["EndTicks"].as_u64()?;
+            let (start_ms, end_ms) = (start / 10_000, end / 10_000);
+            (start_ms < end_ms && end <= active.runtime_ticks)
+                .then(|| json!({"type": kind, "startMs": start_ms, "endMs": end_ms}))
+        })
+        .take(32)
+        .collect();
+    Ok(json!({"markers": markers}))
+}
+
+fn playback_update(state: &mut State, params: &Value) -> Result<Value, String> {
+    if !state.configured() {
+        return Err("Not signed in.".into());
+    }
+    let action = string_of(params, "action");
+    if action == "retry" || action == "discard" {
+        if params["confirmed"] != true {
+            return Err("Confirm how to handle recovered watch progress.".into());
+        }
+        return state.reporter.recover(&state.config, action == "retry");
+    }
+    if !["start", "checkpoint", "progress"].contains(&action.as_str()) {
+        return Err("Unknown playback reporting action.".into());
+    }
+    let playing = state
+        .playing
+        .as_ref()
+        .ok_or("No active playback session.")?;
+    if params["playSessionId"].as_str() != Some(&playing.play_session_id) {
+        return Err("This playback session is no longer active.".into());
+    }
+    state.reporter.update(
+        &playing.play_session_id,
+        playback::Sample::parse(params)?,
+        action == "start",
+        action != "checkpoint",
+    )
+}
+
+fn stop_request(state: &mut State, params: &Value) -> Result<Value, String> {
+    let requested = string_of(params, "playSessionId");
+    if !requested.is_empty()
+        && state
+            .playing
+            .as_ref()
+            .is_none_or(|p| p.play_session_id != requested)
+    {
+        return Err("This playback session is no longer active.".into());
+    }
+    let sample = if params.get("positionMs").is_some() {
+        Some(playback::Sample::parse(params)?)
+    } else {
+        None
+    };
+    if let Some(playing) = state.playing.take() {
+        state.reporter.stop(
+            &playing.play_session_id,
+            sample,
+            params["ended"] == true,
+            params["failed"] == true,
+        );
+        notify(
+            "playback.changed",
+            json!({"playing": false, "itemId": playing.item_id, "playSessionId": playing.play_session_id}),
+        );
+    }
+    Ok(json!({"playing": false}))
+}
+fn stop(state: &mut State) -> Value {
+    stop_request(state, &json!({})).unwrap_or_else(|_| json!({"playing":false}))
+}
+
+// ---------------------------------------------------------------- main
+
+fn main() {
+    let config = Config::load();
+    let token = connections::active_scope(&config)
+        .ok()
+        .and_then(|scope| load_token(&scope));
+    let reporter = Arc::new(playback::Reporter::new(&config, token.as_deref()));
+    let mut state = State {
+        config,
+        token,
+        playing: None,
+        reporter,
+        switching: servers::Switching::default(),
+        temporary: None,
+        temporary_reporters: Vec::new(),
+    };
+
+    // The UI asks for status first; nothing else is needed at startup.
+    let stdin = io::stdin();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(message) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        let method = string_of(&message, "method");
+        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        if method == "connections" && params["action"] == "select" {
+            if let Err(error) = connections::begin(&state, &params, id.clone()) {
+                reply_error(&id, &error);
+            }
+            continue;
+        }
+        if method == "server" && params["action"] == "switch" {
+            if let Err(error) = servers::begin(&state, &params, id.clone()) {
+                reply_error(&id, &error);
+            }
+            continue;
+        }
+        // Long subtitle/home requests must not prevent stdin from accepting
+        // progress checkpoints and the final stop. Read workers use immutable
+        // account snapshots; mutations and playback state stay ordered here.
+        if [
+            "home",
+            "recommendations",
+            "continue",
+            "library",
+            "details",
+            "subtitle",
+            "playbackSegments",
+            "nextup",
+            "account",
+            "dashboard",
+            "branding",
+            "search",
+            "inbox",
+        ]
+        .contains(&method.as_str())
+            || (method == "users" && params["action"] == "avatar")
+            || (["users", "libraries", "tasks"].contains(&method.as_str())
+                && matches!(
+                    params["action"].as_str().unwrap_or("list"),
+                    "list" | "get" | "cover"
+                ))
+            || (method == "plugins"
+                && matches!(
+                    params["action"].as_str().unwrap_or("list"),
+                    "list" | "catalog"
+                ))
+        {
+            static READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            use std::sync::atomic::Ordering;
+            if READERS.fetch_add(1, Ordering::SeqCst) >= 8 {
+                READERS.fetch_sub(1, Ordering::SeqCst);
+                reply_error(&id, "Busy loading Jellyfin data. Try again shortly.");
+                continue;
+            }
+            let view = state.clone();
+            std::thread::spawn(move || {
+                let outcome = match method.as_str() {
+                    "home" => home(&view, &params),
+                    "recommendations" => recommendations::home(&view),
+                    "search" => discovery::search(&view, &params),
+                    "inbox" => discovery::inbox(&view, &params),
+                    "branding" => branding::get(&view),
+                    "continue" => continue_watching(&view, &params),
+                    "library" => library(&view, &params),
+                    "details" => details(&view, &params),
+                    "subtitle" => subtitle(&view, &params),
+                    "playbackSegments" => playback_segments(&view, &params),
+                    "nextup" => next_up::next(&view, &params),
+                    "account" => account::account(&view),
+                    "dashboard" => dashboard::overview(&view, &params),
+                    "users" => users::handle(&view, &params),
+                    "libraries" => libraries::handle(&view, &params),
+                    "plugins" => plugins::handle(&view, &params),
+                    "tasks" => tasks::handle(&view, &params),
+                    _ => unreachable!(),
+                };
+                match outcome {
+                    Ok(result) => reply(&id, result),
+                    Err(error) => reply_error(&id, &error),
+                }
+                READERS.fetch_sub(1, Ordering::SeqCst);
+            });
+            continue;
+        }
+        let outcome = match method.as_str() {
+            "status" => Ok(status(&state)),
+            "account" => account::account(&state),
+            "profile" => profile::request(&state, &params),
+            "users" => users::handle(&state, &params),
+            "libraries" => libraries::handle(&state, &params),
+            "plugins" => plugins::handle(&state, &params),
+            "tasks" => tasks::handle(&state, &params),
+            "server" => servers::request(&mut state, &params),
+            "connections" => connections::request(&mut state, &params),
+            "login" => login(&mut state, &params),
+            "logout" => Ok(logout(&mut state)),
+            "continue" => continue_watching(&state, &params),
+            "home" => home(&state, &params),
+            "library" => library(&state, &params),
+            "details" => details(&state, &params),
+            "subtitle" => subtitle(&state, &params),
+            "nextup" => next_up::next(&state, &params),
+            "userData" => user_data(&state, &params),
+            "itemAction" => actions::request(&state, &params),
+            "play" => play(&mut state, &params),
+            "playback" => playback_update(&mut state, &params),
+            "stop" => stop_request(&mut state, &params),
+            other => Err(format!("unknown method: {other}")),
+        };
+
+        match outcome {
+            Ok(result) => reply(&id, result),
+            Err(message) => reply_error(&id, &message),
+        }
+    }
+    stop(&mut state);
+    if let Some(session) = &state.temporary {
+        session.saved_reporter.shutdown();
+    } else {
+        state.reporter.shutdown();
+    }
+    for item in &state.temporary_reporters {
+        item.reporter.shutdown();
+    }
+}

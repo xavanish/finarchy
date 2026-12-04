@@ -1,0 +1,127 @@
+import QtQuick
+import qs.Commons
+import "theme" as Commons
+import "settings"
+import "HomeLayout.js" as HomeLayout
+
+Column {
+  id: root
+  objectName: "finarchyNativePreferences"
+  required property var service
+  required property var page
+  required property int section
+  readonly property var original: service.profileData ? service.profileData.clientSettings || ({}) : ({})
+  readonly property bool canEdit: !!service.profileData && !!service.profileData.clientSettings && !service.profileData.clientSettingsError
+  readonly property var descriptors: canEdit ? (service.profileData.clientSettingsFields || []).filter(field => field.section === section
+    && (field.key!=="continueFirst" || !HomeLayout.custom(original))) : []
+  property int revision: 0
+  readonly property bool dirty: {
+    var changed = revision
+    if(section===5 && homeOrder.dirty)return true
+    for (var i=0;i<fields.count;i++) if(fields.itemAt(i) && fields.itemAt(i).changed) return true
+    return false
+  }
+  readonly property var preview: {
+    var changed = revision, values = Object.assign({},original)
+    try { for(var i=0;i<fields.count;i++) { var field=fields.itemAt(i); if(field) values[field.descriptor.key]=field.collect() } } catch(error) {}
+    return values
+  }
+  spacing: Style.space(14)
+  function changes() {
+    var patch = {}
+    try {
+      for(var i=0;i<fields.count;i++) {
+        var field=fields.itemAt(i)
+        if(field && field.changed) patch[field.descriptor.key]=field.collect()
+      }
+    } catch(error) { service.profileError=String(error.message);return null }
+    if(section===5 && homeOrder.dirty)patch.homeOrder=homeOrder.rows.slice()
+    if(!Object.keys(patch).length) {service.profileError=qsTr("No Finarchy changes to save.");return null}
+    service.profileError=""
+    return patch
+  }
+  function requestSave() {
+    if(!canEdit || service.profileBusy || service.profilePreferencesNeedsRefresh) return
+    var patch=changes()
+    if(patch) page.confirm("preferences",qsTr("Save %1 Finarchy-only setting(s) on this device for this server and account? Jellyfin and other clients will not be changed.").arg(Object.keys(patch).length))
+  }
+  function submit() {
+    if(!canEdit || service.profilePreferencesNeedsRefresh) return
+    var patch=changes()
+    if(patch) service.profileRequest("client.save",{changes:patch,expected:original})
+  }
+  function discard() {
+    homeOrder.reset()
+    for(var i=0;i<fields.count;i++) if(fields.itemAt(i)) fields.itemAt(i).reset()
+    service.profileError=""
+  }
+  Card {
+    width: parent.width; padding: Style.space(16); spacing: Style.space(6); inset: true
+    DetailText { width: parent.width; text: qsTr("Finarchy only · this device, server and account"); color: Commons.Color.settings.highlight; font.weight: Font.DemiBold }
+    DetailText { width: parent.width; text: qsTr("These settings don’t change other Jellyfin clients. Appearance follows your Omarchy theme."); color: Commons.Color.settings.subtle }
+  }
+  DetailText { width: parent.width; visible: !!root.service.profileData && !!root.service.profileData.clientSettingsError; text: root.service.profileData ? String(root.service.profileData.clientSettingsError || "") : ""; color: Commons.Color.urgent }
+  DetailText { width: parent.width; visible: root.service.profilePreferencesNeedsRefresh; text: qsTr("Refresh successfully before saving again; the last result may be uncertain or stale."); color: Commons.Color.urgent }
+  SettingsFieldGrid {
+    id: fields
+    width: parent.width
+    descriptors: root.descriptors
+    values: root.original
+    onFieldChanged: root.revision++
+  }
+  HomeOrder {
+    id:homeOrder
+    visible:root.section===5&&root.canEdit
+    width:root.width
+    original:root.original
+  }
+  Rectangle {
+    objectName: "finarchySubtitlePreview"
+    visible: root.section === 7
+    width: parent.width; height: Style.space(150)
+    radius: Style.space(10); color: "#24354a"
+    Rectangle {
+      anchors.horizontalCenter: parent.horizontalCenter
+      y: root.preview.subtitlePosition === "Top" ? Style.space(16) : parent.height-height-Style.space(16)
+      width: Math.min(parent.width-Style.space(24),caption.implicitWidth+Style.space(24))
+      height: caption.implicitHeight+Style.space(12)
+      color: root.preview.subtitleBackground === "None" ? "transparent" : root.preview.subtitleBackground === "Opaque" ? "#000000" : "#99000000"
+      DetailText {
+        id: caption
+        objectName: "finarchySubtitlePreviewText"
+        anchors.centerIn: parent
+        width: Math.min(implicitWidth,parent.width-Style.space(24))
+        text: qsTr("Subtitle preview — Γεια σου")
+        font.pixelSize: Style.space(Math.max(12,Math.min(48,Number(root.preview.subtitleSize)||24)))
+        font.bold: root.preview.subtitleBold === true
+        color: ({White:"white",Yellow:"yellow",Cyan:"cyan",Green:"#80ff80"})[root.preview.subtitleColor] || "white"
+        horizontalAlignment: Text.AlignHCenter
+        style: Text.Outline; styleColor: "black"
+      }
+    }
+  }
+  DetailText {
+    width: parent.width
+    visible: root.section === 8
+    text: qsTr("Space: play/pause · Escape: back / exit fullscreen · Left/Right: seek · Double-click: fullscreen. Single-click play/pause and volume scrolling can be turned off above.")
+    color: Commons.Color.muted
+  }
+  DetailText {
+    width: parent.width
+    visible: root.section === 6 || root.section === 7
+    text: root.section === 6 ? qsTr("Starting volume and framing apply to the next player session. Direct play is the default; select an HLS quality preset explicitly to transcode. Choose audio tracks in the player. Cast is not supported.") : qsTr("Appearance applies to Finarchy's plain-text subtitles. Image subtitles, full ASS styling and burn-in are not implemented.")
+    color: Commons.Color.muted
+  }
+  Button {
+    visible: root.section === 5 || root.section === 6 || root.section === 7
+    text: qsTr("Shared Jellyfin account preferences →")
+    bordered: true
+    onClicked: root.page.requestTab(3)
+  }
+  DetailText {
+    width: parent.width
+    visible: root.section === 5 || root.section === 6 || root.section === 7
+    text: qsTr("Shared audio/subtitle languages, library lists and other account preferences remain in the existing account editor. They may affect other clients; Finarchy does not implement every stored preference.")
+    color: Commons.Color.muted
+  }
+}

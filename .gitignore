@@ -1,0 +1,34 @@
+# Rust build products and the locally installed executable.
+/target/
+/bin/
+
+# Python test caches and local environments.
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local credentials/configuration: never version a real Jellyfin session.
+.env
+.env.*
+!.env.example
+/config.json
+/config.local.json
+/token
+*.pem
+*.key
+/secrets/
+
+# Local test output, captures and transient files.
+/test-output/
+/coverage/
+*.log
+*.qslog
+*.part
+*.tmp
+*.swp
+*.swo
+*~
+*.bak
+*.bak.*
+.DS_Store

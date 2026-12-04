@@ -1,0 +1,26 @@
+# Testing Finarchy
+
+`make test` builds the locked release backend and runs unit, mock Jellyfin, connection/discovery, setup, metadata, and selected identity checks. It does not install the backend, open a real saved session, or restart Omarchy. Python 3.11 or newer is required for the metadata checks.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+make test
+```
+
+## UI
+
+The UI harness needs Quickshell, Omarchy's installed shell modules, Qt Multimedia and FFmpeg:
+
+```sh
+FINARCHY_TEST_SCENARIO=home-personalization tests/ui-check
+FINARCHY_TEST_SCENARIO=streaming FINARCHY_TEST_PLATFORM=wayland tests/ui-check
+```
+
+Other scenarios include `ui`, `fullscreen`, `theme`, `branding`, `poster-indicators`, and `dashboard-scan`. Offscreen uses a stand-in surface for the layer-shell panel and does not prove native video rendering. Wayland tests open a temporary window. Some broad native runs have shown focus and timing sensitivity.
+
+## Jellyfin and the desktop
+
+GitHub Actions covers backend and installer checks. It does not certify playback or live administrator mutations. The experimental candidate was also tested in a clean Omarchy 4.5 VM against disposable Jellyfin: install without Cargo, sign-in, direct playback, subtitles, exact stop/resume, and removal. An initial summon timed out even though the window opened.
+
+For further live tests, use a separate Jellyfin instance and generated media. See the [lab notes](../tests/lab/README.md). Never use your real account or library as a mutation fixture.

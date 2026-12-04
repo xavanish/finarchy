@@ -1,0 +1,288 @@
+//! Device-local, server/account-scoped native preferences. Never write Jellyfin.
+use crate::{json, State, Value};
+use ring::digest::{digest, SHA256};
+use std::{
+    fs::{self, OpenOptions},
+    io::{Read, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+const MAX_BYTES: u64 = 64 * 1024;
+static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+
+pub fn defaults() -> Value {
+    json!({"posterSize":"Normal","showYears":true,"showLibraries":true,
+        "showContinue":true,"showRecent":true,"continueFirst":false,
+        "showNextUp":true,"showRecommended":true,"showBecause":true,
+        "showFavorites":true,"showUnwatched":true,"homeOrder":[],
+        "defaultVolume":80,"videoFit":"Fit","subtitleSize":24,
+        "subtitleColor":"White","subtitleBackground":"Dim","subtitleBold":true,
+        "subtitlePosition":"Bottom","seekBack":15,"seekForward":15,
+        "wheelVolume":true,"clickPause":true,"autoplayNext":true})
+}
+fn valid(key: &str, value: &Value) -> bool {
+    match key {
+        "posterSize" => matches!(value.as_str(), Some("Small" | "Normal" | "Large")),
+        "videoFit" => matches!(value.as_str(), Some("Fit" | "Fill")),
+        "subtitleColor" => matches!(value.as_str(), Some("White" | "Yellow" | "Cyan" | "Green")),
+        "subtitleBackground" => matches!(value.as_str(), Some("Dim" | "Opaque" | "None")),
+        "subtitlePosition" => matches!(value.as_str(), Some("Bottom" | "Top")),
+        "defaultVolume" => value.as_u64().is_some_and(|n| n <= 100),
+        "subtitleSize" => value.as_u64().is_some_and(|n| (12..=48).contains(&n)),
+        "seekBack" | "seekForward" => value.as_u64().is_some_and(|n| (1..=120).contains(&n)),
+        "showYears" | "showLibraries" | "showContinue" | "showRecent" | "continueFirst"
+        | "subtitleBold" | "wheelVolume" | "clickPause" | "autoplayNext" => value.is_boolean(),
+        "showNextUp" | "showRecommended" | "showBecause" | "showFavorites" | "showUnwatched" => {
+            value.is_boolean()
+        }
+        "homeOrder" => value.as_array().is_some_and(|rows| {
+            let keys = [
+                "libraries",
+                "continue",
+                "nextUp",
+                "recommended",
+                "because",
+                "favorites",
+                "unwatched",
+                "recent",
+            ];
+            rows.is_empty()
+                || (rows.len() == keys.len()
+                    && keys
+                        .iter()
+                        .all(|key| rows.iter().filter(|v| v.as_str() == Some(key)).count() == 1))
+        }),
+        _ => false,
+    }
+}
+pub fn fields() -> Value {
+    json!([
+        {"key":"posterSize","kind":"enum","section":4,"label":"Poster size","choices":["Small","Normal","Large"]},
+        {"key":"showYears","kind":"boolean","section":4,"label":"Show release years / episode labels"},
+        {"key":"showLibraries","kind":"boolean","section":5,"label":"Show My libraries"},
+        {"key":"showContinue","kind":"boolean","section":5,"label":"Show Continue watching"},
+        {"key":"showRecent","kind":"boolean","section":5,"label":"Show Recently added"},
+        {"key":"continueFirst","kind":"boolean","section":5,"label":"Place Continue watching before My libraries","help":"Compatibility shortcut, used until you save a custom row order with Move up / Move down below."},
+        {"key":"showNextUp","kind":"boolean","section":5,"label":"Show Next Up"},
+        {"key":"showRecommended","kind":"boolean","section":5,"label":"Show Recommended for you"},
+        {"key":"showBecause","kind":"boolean","section":5,"label":"Show Because you watched…"},
+        {"key":"showFavorites","kind":"boolean","section":5,"label":"Show Your favorites"},
+        {"key":"showUnwatched","kind":"boolean","section":5,"label":"Show Unwatched movies"},
+        {"key":"autoplayNext","kind":"boolean","section":6,"label":"Automatically play the next episode","help":"On by default. Finarchy waits for final watch progress to be saved, then offers a cancellable 15-second countdown. This device/account only."},
+        {"key":"defaultVolume","kind":"integer","section":6,"label":"Starting volume (%)","minimum":0,"maximum":100},
+        {"key":"videoFit","kind":"enum","section":6,"label":"Video framing","choices":["Fit","Fill"],"help":"Fit preserves the whole frame. Fill crops edges to fill the video area. Applies to the next playback session."},
+        {"key":"subtitleSize","kind":"integer","section":7,"label":"Subtitle text size","minimum":12,"maximum":48},
+        {"key":"subtitleColor","kind":"enum","section":7,"label":"Subtitle text color","choices":["White","Yellow","Cyan","Green"]},
+        {"key":"subtitleBackground","kind":"enum","section":7,"label":"Subtitle background","choices":["Dim","Opaque","None"]},
+        {"key":"subtitleBold","kind":"boolean","section":7,"label":"Bold subtitle text"},
+        {"key":"subtitlePosition","kind":"enum","section":7,"label":"Subtitle position","choices":["Bottom","Top"]},
+        {"key":"seekBack","kind":"integer","section":8,"label":"Left-arrow seek back (seconds)","minimum":1,"maximum":120},
+        {"key":"seekForward","kind":"integer","section":8,"label":"Right-arrow seek forward (seconds)","minimum":1,"maximum":120},
+        {"key":"wheelVolume","kind":"boolean","section":8,"label":"Scroll over video to adjust volume"},
+        {"key":"clickPause","kind":"boolean","section":8,"label":"Click video to play / pause"}
+    ])
+}
+fn scope(server: &str, user: &str) -> String {
+    digest(
+        &SHA256,
+        format!(
+            "{}\0{}",
+            server.trim_end_matches('/'),
+            user.to_ascii_lowercase()
+        )
+        .as_bytes(),
+    )
+    .as_ref()
+    .iter()
+    .map(|b| format!("{b:02x}"))
+    .collect()
+}
+fn path(state: &State) -> Result<PathBuf, String> {
+    if !state.configured() {
+        return Err("Sign in before loading native settings.".into());
+    }
+    let server = if state.config.server_id.is_empty() {
+        &state.config.server
+    } else {
+        &state.config.server_id
+    };
+    Ok(crate::data_dir().join(format!(
+        "settings-{}.json",
+        scope(server, &state.config.user_id)
+    )))
+}
+fn load_path(path: &Path) -> Result<Value, String> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(defaults()),
+        Err(_) => {
+            return Err("Cannot read Finarchy settings. Existing data was not replaced.".into())
+        }
+    };
+    if !metadata.is_file() || metadata.len() > MAX_BYTES {
+        return Err("Invalid Finarchy settings file. Existing data was not replaced.".into());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| "Cannot read Finarchy settings.")?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("Finarchy settings exceed the size limit.".into());
+    }
+    let saved: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "Finarchy settings are not valid JSON. Existing data was not replaced.")?;
+    if saved["version"] != 1 {
+        return Err(
+            "Unsupported Finarchy settings version. Existing data was not replaced.".into(),
+        );
+    }
+    let values = saved["values"]
+        .as_object()
+        .ok_or("Invalid Finarchy settings values.")?;
+    let mut result = defaults();
+    for (key, value) in values {
+        if !valid(key, value) {
+            return Err(
+                "Unsupported or invalid Finarchy setting. Existing data was not replaced.".into(),
+            );
+        }
+        result[key] = value.clone();
+    }
+    Ok(result)
+}
+pub fn load(state: &State) -> Result<Value, String> {
+    if state.temporary.is_some() {
+        return Ok(defaults());
+    }
+    load_path(&path(state)?)
+}
+pub fn merge(current: &Value, params: &Value) -> Result<Value, String> {
+    let patch = params["changes"]
+        .as_object()
+        .filter(|p| !p.is_empty() && p.len() <= 18)
+        .ok_or("Provide a non-empty native-settings patch (at most 18 fields).")?;
+    let expected = params["expected"]
+        .as_object()
+        .ok_or("Refresh native settings before saving.")?;
+    let mut result = current.clone();
+    let mut changed = false;
+    for (key, value) in patch {
+        if !valid(key, value) {
+            return Err(format!("Invalid or unsupported native setting: {key}."));
+        }
+        if expected.get(key) != current.get(key) {
+            return Err("Finarchy settings changed. Refresh before saving again.".into());
+        }
+        changed |= current.get(key) != Some(value);
+        result[key] = value.clone();
+    }
+    if !changed {
+        return Err("No native setting changes to save.".into());
+    }
+    Ok(result)
+}
+fn save_path(path: &Path, values: &Value) -> Result<(), String> {
+    let parent = path.parent().ok_or("Invalid native settings location.")?;
+    fs::create_dir_all(parent).map_err(|_| "Cannot create native settings storage.")?;
+    let temp = path.with_extension(format!(
+        "new-{}-{}",
+        std::process::id(),
+        NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)
+        .map_err(|_| "Cannot create native settings transaction.")?;
+    let result = (|| {
+        file.write_all(
+            serde_json::to_string(&json!({"version":1,"values":values}))
+                .map_err(|_| "Cannot encode native settings.")?
+                .as_bytes(),
+        )
+        .map_err(|_| "Cannot write native settings.")?;
+        file.sync_all()
+            .map_err(|_| "Cannot sync native settings.")?;
+        fs::rename(&temp, path).map_err(|_| "Cannot publish native settings.")?;
+        fs::File::open(parent)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| "Native settings may have been saved. Refresh before retrying.")?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+pub fn save(state: &State, params: &Value) -> Result<Value, String> {
+    if state.temporary.is_some() {
+        return Err("Local preferences are not saved during a temporary sign-in.".into());
+    }
+    let path = path(state)?;
+    let values = merge(&load_path(&path)?, params)?;
+    save_path(&path, &values)?;
+    Ok(json!({"ok":true,"clientSettings":values}))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn patches_are_typed_bounded_and_conflict_checked() {
+        let d = defaults();
+        for patch in [
+            json!({"defaultVolume":101}),
+            json!({"defaultVolume":1.5}),
+            json!({"subtitleSize":11}),
+            json!({"seekBack":0}),
+            json!({"wheelVolume":"false"}),
+            json!({"theme":"custom-css"}),
+            json!({"subtitleColor":"<img>"}),
+        ] {
+            assert!(merge(&d, &json!({"changes":patch,"expected":d})).is_err());
+        }
+        let args = json!({"changes":{"defaultVolume":55},"expected":d});
+        let saved = merge(&d, &args).unwrap();
+        assert_eq!(saved["subtitleSize"], 24);
+        assert!(merge(&saved, &args).is_err());
+        assert_ne!(scope("server-a", "user"), scope("server-b", "user"));
+        assert_ne!(scope("server-a", "user"), scope("server-a", "other"));
+        assert_eq!(fields().as_array().unwrap().len(), 23);
+        assert_eq!(defaults()["autoplayNext"], true);
+    }
+    #[test]
+    fn storage_is_atomic_private_and_does_not_replace_corrupt_data() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("finarchy-settings-unit-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        assert_eq!(load_path(&path).unwrap(), defaults());
+        save_path(&path, &defaults()).unwrap();
+        assert_eq!(load_path(&path).unwrap(), defaults());
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::write(&path, b"broken").unwrap();
+        assert!(load_path(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"broken");
+        fs::write(&path, br#"{"version":2,"values":{}}"#).unwrap();
+        assert!(load_path(&path).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn autoplay_defaults_on_but_preserves_a_saved_opt_out() {
+        let dir =
+            std::env::temp_dir().join(format!("finarchy-autoplay-default-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        fs::write(&path, br#"{"version":1,"values":{}}"#).unwrap();
+        assert_eq!(load_path(&path).unwrap()["autoplayNext"], true);
+        fs::write(&path, br#"{"version":1,"values":{"autoplayNext":false}}"#).unwrap();
+        assert_eq!(load_path(&path).unwrap()["autoplayNext"], false);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

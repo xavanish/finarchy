@@ -1,0 +1,680 @@
+import QtQuick
+import QtMultimedia
+import QtQuick.Controls as Controls
+import qs.Commons
+import "theme" as Commons
+import qs.Ui
+
+Rectangle {
+  id: root
+  objectName: "finarchyPlayer"
+  required property var service
+  property bool fullscreen: false
+  signal fullscreenRequested()
+  property bool controlsAwake: true
+  property point lastPointerPosition: Qt.point(-1, -1)
+  readonly property bool controlsShown: !fullscreen || controlsAwake
+  readonly property real hudOpacity: controlsShown ? 1 : 0
+  function revealControls() {
+    controlsAwake = true
+    if (fullscreen) controlsIdle.restart()
+    else controlsIdle.stop()
+  }
+  function hideControls() {
+    if (!fullscreen) return
+    controlsAwake = false
+    subtitleSelector.popup.close()
+    audioSelector.popup.close()
+    qualitySelector.popup.close()
+    // Hidden controls must not retain a keyboard grab: any next key can wake us.
+    root.forceActiveFocus()
+  }
+  function pointerActivity(position) {
+    // Hover/focus/cursor changes can update HandlerPoint without actual motion.
+    // In particular disabling a hovered button must not wake the HUD again.
+    if (position.x === lastPointerPosition.x && position.y === lastPointerPosition.y) return
+    lastPointerPosition = Qt.point(position.x, position.y)
+    revealControls()
+  }
+  onFullscreenChanged: revealControls()
+  Timer { id: controlsIdle; objectName: "finarchyControlsIdle"; interval: 3000; onTriggered: root.hideControls() }
+  HoverHandler {
+    id: activityHover
+    objectName: "finarchyPlayerActivity"
+    enabled: root.fullscreen
+    cursorShape: root.controlsShown ? Qt.ArrowCursor : Qt.BlankCursor
+    onPointChanged: root.pointerActivity(point.scenePosition)
+  }
+  Keys.onPressed: event => {
+    root.revealControls()
+    event.accepted = event.key === Qt.Key_S && event.modifiers === Qt.NoModifier && !!root.skippableMarker
+    if (event.accepted && !event.isAutoRepeat) root.skipSegment()
+  }
+
+  function escapePlayback() {
+    if (fullscreen) fullscreenRequested()
+    else service.stop()
+  }
+
+  readonly property var session: service.playing
+  readonly property var preferences: service.clientSettings || ({})
+  property bool userMuted: !!session && session.startMuted === true
+  function configuredVolume() {
+    if(session && typeof session.startVolume === "number")
+      return Math.max(0, Math.min(1, session.startVolume / 100))
+    return preferences.defaultVolume === undefined
+      ? 0.8
+      : Math.max(0, Math.min(100, Number(preferences.defaultVolume) || 0)) / 100
+  }
+  property real rememberedVolume: configuredVolume()
+  onSessionChanged: {
+    if(!session)return
+    if(typeof session.startVolume==="number")
+      rememberedVolume=Math.max(0,Math.min(1,session.startVolume/100))
+    userMuted=session.startMuted===true
+    volumeSlider.value=userMuted?0:rememberedVolume
+  }
+  readonly property int seekBackMs: (preferences.seekBack || 15) * 1000
+  readonly property int seekForwardMs: (preferences.seekForward || 15) * 1000
+  readonly property real transportHeight: controls.height
+  property real nextUpInset: 0
+  readonly property var markers: service.playbackMarkers || []
+  readonly property var skippableMarker: {
+    if (!media.seekable || !hasPlayed || !resumeApplied || pausePriming || ending) return null
+    return markers.find(marker => (marker.type === "Intro" || marker.type === "Recap")
+      && marker.startMs <= media.position && media.position < marker.endMs && marker.endMs < durationMs) || null
+  }
+  readonly property double nextUpStartMs: {
+    var credits = markers.reduce((earliest, marker) =>
+      marker.type === "Outro" ? Math.min(earliest, marker.startMs) : earliest, durationMs)
+    return credits < durationMs ? credits : Math.max(0, durationMs - 5000)
+  }
+  onNextUpStartMsChanged: updateNextUpPreview()
+  function skipSegment() {
+    if (!skippableMarker) return
+    seek(skippableMarker.endMs)
+    forceActiveFocus()
+  }
+  function updateNextUpPreview() {
+    if(!session || session.type!=="Episode" || !session.seriesId || !resumeApplied || !hasPlayed || ending || durationMs<=0 || (session.startPaused===true && !restorePauseSettled))return
+    if (media.position >= nextUpStartMs && media.position < durationMs && media.playbackState === MediaPlayer.PlayingState)
+      service.prepareNextUp(session, root.sample())
+    else if (media.position < nextUpStartMs && service.nextUpOpen && service._nextUpContext
+             && service._nextUpContext.playSessionId === session.playSessionId)
+      service.cancelNextUp(false, false)
+  }
+  readonly property bool progressEnabled: !!session && session.reportProgress === true
+  property bool resumeApplied: false
+  property double resumeTarget: 0
+  property double lastPosition: 0
+  property bool hasPlayed: false
+  property bool reported: false
+  property bool ending: false
+  property int selectedSubtitle: -1
+  property string audioError: ""
+  property bool audioInitialized: false
+  property int selectedAudio: -1
+  readonly property double durationMs:media.duration>0?media.duration:((session || {}).durationMs || 0)
+  function syncAudio() {
+    if(session&&session.playMethod==="Transcode"){selectedAudio=session.selectedAudioIndex===undefined?-1:session.selectedAudioIndex;return}
+    var nativeIndex=media.activeAudioTrack
+    var track=((session || {}).audioTracks || []).find(t=>t.nativeIndex>=0 && t.nativeIndex===nativeIndex)
+    selectedAudio=track?track.index:-1
+  }
+  function selectAudio(index) {
+    revealControls()
+    var track=((session || {}).audioTracks || []).find(t=>t.index===index)
+    if(track && track.available!==false && session && session.playMethod==="Transcode"){audioError="";service.changePlaybackOptions(session.quality || "direct",index,sample());return}
+    if(!track || track.available===false || track.nativeIndex<0 || track.nativeIndex>=media.audioTracks.length){audioError=qsTr("This audio track is not available in the current stream.");return}
+    audioError="";media.activeAudioTrack=track.nativeIndex;root.syncAudio();audioReport.restart()
+    root.forceActiveFocus()
+  }
+  function initializeAudio() {
+    if(audioInitialized || !media.audioTracks.length)return
+    audioInitialized=true
+    root.syncAudio()
+    if(session && session.playMethod==="Transcode")return
+    if(session && session.defaultAudioIndex!==undefined && session.defaultAudioIndex!==null){
+      var track=(session.audioTracks || []).find(t=>t.index===session.defaultAudioIndex && t.available!==false && t.nativeIndex>=0 && t.nativeIndex<media.audioTracks.length)
+      if(track)media.activeAudioTrack=track.nativeIndex
+    }
+  }
+  Timer{id:audioReport;interval:200;onTriggered:root.report("progress")}
+  property int subtitleGeneration: 0
+  property bool subtitleLoading: false
+  property string subtitleError: ""
+  property var cues: []
+  property var cueMaxEnd: []
+  readonly property string captionText: captionAt(media.position)
+  color: "black"
+  focus: true
+
+  function sample() {
+    return {playSessionId: root.session ? root.session.playSessionId : "",
+      positionMs: Math.round(ending ? Math.max(lastPosition,durationMs) : media.playbackState === MediaPlayer.StoppedState ? lastPosition : media.position),
+      durationMs: Math.round(durationMs), paused: media.playbackState !== MediaPlayer.PlayingState,
+      muted: audio.muted || audio.volume === 0, userMuted: root.userMuted,
+      volume: Math.round(audio.volume*100), restoreVolume: Math.round(root.rememberedVolume*100),
+      canSeek: media.seekable, subtitleIndex: selectedSubtitle, audioIndex: selectedAudio}
+  }
+  function volumeChangedByUser() {
+    root.revealControls()
+    if(volumeSlider.value > 0) {
+      root.rememberedVolume = volumeSlider.value
+      root.userMuted = false
+    } else {
+      root.userMuted = true
+    }
+    if(root.session)root.service.updatePlayback(root.sample())
+  }
+  function toggleMute() {
+    root.revealControls()
+    if(!root.userMuted && volumeSlider.value > 0)
+      root.rememberedVolume = volumeSlider.value
+    root.userMuted = !root.userMuted
+    volumeSlider.value = root.userMuted ? 0 : root.rememberedVolume
+    if(root.session)root.service.updatePlayback(root.sample())
+    root.forceActiveFocus()
+  }
+  function report(action) { if(reported && root.session) root.service.reportPlayback(action,sample()) }
+  function beginPlayback() {
+    if(!resumeApplied || hasPlayed) return
+    if(resumeTarget > 0 && !media.seekable) return
+    if(resumeTarget > 0) media.setPosition(resumeTarget)
+    media.play()
+    if(root.pausePriming)pauseFrameDeadline.restart()
+  }
+  property bool restorePauseSettled:false
+  readonly property bool pausePriming: !!session && session.startPaused===true && !restorePauseSettled
+  // Pausing on the next event-loop turn can precede the decoder's first frame.
+  // Prime silently until the sink receives a frame, then retain it while paused.
+  Connections {
+    target: video.videoSink
+    function onVideoFrameChanged() {
+      if(!root.pausePriming || media.playbackState!==MediaPlayer.PlayingState || video.videoSink.videoSize.width<=0)return
+      if(media.position>=root.resumeTarget-250)restorePause.start()
+    }
+  }
+  Timer{id:restorePause;interval:0;onTriggered:{
+    if(!root.pausePriming)return
+    media.pause()
+    // HLS may deliver its first frame at the next segment boundary. Restore the
+    // requested timeline after priming, rather than saving that warm-up advance.
+    if(Math.abs(media.position-root.resumeTarget)>250)media.setPosition(root.resumeTarget)
+    root.restorePauseSettled=true;pauseFrameDeadline.stop();root.maybeStart()
+  }}
+  Timer{id:pauseFrameDeadline;interval:20000;onTriggered:{
+    if(!root.pausePriming)return
+    root.service.lastError=qsTr("Could not prepare a paused video frame. Try playing this stream again.")
+    root.service.stop({failed:true})
+  }}
+  function maybeStart() {
+    if(progressEnabled && !reported && hasPlayed && resumeApplied && !pausePriming && !ending && (resumeTarget === 0 || media.position >= resumeTarget-250)) {
+      reported=true
+      report("start")
+    }
+  }
+  property double hlsObservedPosition: -1
+  property int hlsNoProgressTicks: 0
+  readonly property bool watchStreamProgress: !!session && session.playMethod === "Transcode" && reported && !pausePriming && !ending && media.playbackState === MediaPlayer.PlayingState
+  readonly property bool streamStalled: watchStreamProgress && hlsNoProgressTicks >= 10
+  function resetStreamProgress() {hlsObservedPosition=-1;hlsNoProgressTicks=0}
+  function observeStreamProgress(position) {
+    if(position !== hlsObservedPosition) {hlsObservedPosition=position;hlsNoProgressTicks=0}
+    else hlsNoProgressTicks=Math.min(10,hlsNoProgressTicks+1)
+  }
+  // Qt's HLS demuxer can skip failed segments yet remain Loaded/Playing with a
+  // frozen clock. Do not rely solely on BufferingMedia or invent an end/stop.
+  Timer {
+    objectName: "finarchyStreamProgressWatch"
+    interval: 1000; repeat: true; running: root.watchStreamProgress
+    onRunningChanged: if(!running)root.resetStreamProgress()
+    onTriggered: root.observeStreamProgress(media.position)
+  }
+  function seek(position) {
+    root.revealControls()
+    if(!media.seekable || durationMs<=0)return
+    media.setPosition(Math.max(0,Math.min(durationMs,position)))
+    seekReport.restart()
+  }
+  Connections {
+    target: root.service
+    function onPlaybackStopping() {if(root.reported)root.service.updatePlayback(root.sample())}
+  }
+  Timer { interval: 250; repeat: true; running: root.progressEnabled && root.resumeApplied && !root.reported; onTriggered: root.maybeStart() }
+  Timer { interval: 1000; repeat: true; running: root.reported && media.playbackState === MediaPlayer.PlayingState; onTriggered: root.report("checkpoint") }
+  Timer { id: seekReport; interval: 200; onTriggered: root.report("progress") }
+  Timer {
+    interval: root.pausePriming ? 20000 : 10000; running: root.progressEnabled && root.resumeApplied && !root.reported
+    onTriggered: {root.service.lastError=qsTr("Could not resume this stream safely. Try Play from beginning instead.");root.service.stop({failed:true})}
+  }
+  // Use physical finger direction even when natural scrolling is enabled.
+  function handleVolumeWheel(wheel) {
+    root.revealControls()
+    if (preferences.wheelVolume === false) { wheel.accepted = false; return }
+    var pixel = wheel.pixelDelta
+    var delta = pixel && (pixel.x !== 0 || pixel.y !== 0) ? pixel : wheel.angleDelta
+    if (!delta || !isFinite(delta.y) || delta.y === 0 || Math.abs(delta.x) > Math.abs(delta.y)) {
+      wheel.accepted = false
+      return
+    }
+    var amount = delta.y * (delta === pixel ? 0.002 : 0.05 / 120)
+    if (wheel.inverted) amount = -amount
+    volumeSlider.value = Math.max(0, Math.min(1, volumeSlider.value + amount))
+    volumeFeedback.restart()
+    root.volumeChangedByUser()
+    wheel.accepted = true
+  }
+  Timer { id: volumeFeedback; interval: 1200 }
+  function togglePause() {
+    root.revealControls()
+    if(root.pausePriming) {restorePause.stop();pauseFrameDeadline.stop();root.restorePauseSettled=true;media.play();root.maybeStart();return}
+    if (media.playbackState === MediaPlayer.PlayingState) media.pause()
+    else media.play()
+  }
+  Connections {
+    target:audioSelector.popup
+    function onOpened(){root.revealControls()}
+    function onClosed(){if(root.controlsAwake)root.revealControls()}
+  }
+  Connections {
+    target:qualitySelector.popup
+    function onOpened(){root.revealControls()}
+    function onClosed(){if(root.controlsAwake)root.revealControls()}
+  }
+  Connections {
+    target:subtitleSelector.popup
+    function onOpened(){root.revealControls()}
+    function onClosed(){if(root.controlsAwake)root.revealControls()}
+  }
+  function clock(ms) {
+    var seconds = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0
+    function pad(value) { return String(value).padStart(2,"0") }
+    return pad(Math.floor(seconds/3600)) + ":" + pad(Math.floor(seconds/60)%60) + ":" + pad(seconds%60)
+  }
+  property double wallClock: Date.now()
+  Timer {
+    interval:1000;repeat:true;running:root.visible && !!root.session
+    onTriggered:root.wallClock=Date.now()
+  }
+  function finishTime(now, position, duration, rate) {
+    if (!Number.isFinite(duration) || duration<=0) return ""
+    var speed=Number.isFinite(rate)&&rate>0?rate:1
+    var finish=new Date(now+Math.max(0,duration-Math.max(0,position))/speed)
+    return String(finish.getHours()).padStart(2,"0")+":"+String(finish.getMinutes()).padStart(2,"0")
+  }
+  function selectSubtitle(index) {
+    root.revealControls()
+    selectedSubtitle = index
+    root.service.selectedSubtitle = index
+    var generation = ++subtitleGeneration
+    cues = []
+    cueMaxEnd = []
+    subtitleLoading = false
+    subtitleError = ""
+    media.activeSubtitleTrack = -1
+    if (index < 0) return
+    var track = (root.session.subtitles || []).find(t => t.index === index)
+    if (!track) return
+    if (!track.text && !track.external && track.nativeIndex < media.subtitleTracks.length) {
+      media.activeSubtitleTrack = track.nativeIndex
+      return
+    }
+    if (!track.text) {
+      subtitleError = qsTr("This image-based subtitle is not supported by the player.")
+      return
+    }
+    subtitleLoading = true
+    root.service.loadSubtitle(index, function(result, error) {
+      if (!root || generation !== root.subtitleGeneration) return
+      root.subtitleLoading = false
+      if (error) { root.subtitleError = error; return }
+      var maximum = 0, ends = []
+      var loaded = result.cues || []
+      for (var i = 0; i < loaded.length; i++) {
+        maximum = Math.max(maximum, loaded[i].end)
+        ends.push(maximum)
+      }
+      root.cueMaxEnd = ends
+      root.cues = loaded
+    })
+  }
+  function captionAt(position) {
+    var low = 0, high = cues.length
+    while (low < high) {
+      var middle = Math.floor((low + high) / 2)
+      if (cues[middle].start <= position) low = middle + 1
+      else high = middle
+    }
+    var lines = []
+    for (var i = low - 1; i >= 0 && cueMaxEnd[i] > position; i--) {
+      if (cues[i].end > position) lines.unshift(cues[i].text)
+    }
+    return lines.join("\n")
+  }
+  Component.onDestruction: subtitleGeneration += 1
+  Keys.onSpacePressed: togglePause()
+  Keys.onEscapePressed: escapePlayback()
+  Keys.onLeftPressed: seek(media.position - seekBackMs)
+  Keys.onRightPressed: seek(media.position + seekForwardMs)
+  Component.onCompleted: { forceActiveFocus(); revealControls() }
+
+  MediaPlayer {
+    id: media
+    objectName: "finarchyMediaPlayer"
+    source: root.session ? root.session.url : ""
+    audioOutput: AudioOutput { id: audio; volume: volumeSlider.value; muted: root.pausePriming || root.userMuted }
+    videoOutput: video
+    autoPlay: false
+    activeSubtitleTrack: -1
+    onMediaStatusChanged: {
+      if (mediaStatus === MediaPlayer.LoadedMedia && !root.resumeApplied) {
+        root.resumeApplied = true
+        root.resumeTarget = root.session ? root.session.positionMs || 0 : 0
+        root.beginPlayback()
+        root.initializeAudio()
+        root.selectSubtitle(root.session && root.session.selectedSubtitle !== undefined ? root.session.selectedSubtitle : -1)
+      }
+      if (mediaStatus === MediaPlayer.EndOfMedia) {
+        root.ending=true
+        if(root.progressEnabled && !root.reported && root.hasPlayed) {root.reported=true;root.report("start")}
+        root.service.stop({ended:true})
+      }
+    }
+    onTracksChanged:root.initializeAudio()
+    onActiveTracksChanged:root.syncAudio()
+    onSeekableChanged: if(root.resumeApplied) root.beginPlayback()
+    onPositionChanged: {if(playbackState !== MediaPlayer.StoppedState)root.lastPosition=position;root.updateNextUpPreview()}
+    onPlaybackStateChanged: {
+      if(playbackState === MediaPlayer.PlayingState) {root.hasPlayed=true;root.maybeStart();if(root.reported)root.report("progress");root.updateNextUpPreview()}
+      else if(playbackState === MediaPlayer.PausedState) root.report("progress")
+    }
+    onErrorOccurred: function(error, errorString) {
+      root.service.lastError = "Playback failed: " + errorString
+      root.service.stop({failed:true})
+    }
+  }
+  VideoOutput {
+    id: video
+    objectName: "finarchyVideoOutput"
+    anchors { left: parent.left; right: parent.right; top: parent.top; bottom: root.fullscreen?parent.bottom:controls.top }
+    fillMode: root.preferences.videoFit === "Fill" ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
+    MouseArea {
+      anchors.fill: parent
+      objectName: "finarchyVideoPointer"
+      onClicked: {
+        root.forceActiveFocus()
+        root.revealControls()
+        if (root.preferences.clickPause !== false) singleVideoClick.restart()
+      }
+      onDoubleClicked: {
+        singleVideoClick.stop()
+        root.fullscreenRequested()
+      }
+      onWheel: wheel => root.handleVolumeWheel(wheel)
+    }
+    Timer {
+      id: singleVideoClick
+      // Wait for Qt to distinguish a single click from a fullscreen gesture.
+      interval: Qt.styleHints.mouseDoubleClickInterval
+      onTriggered: if (root.preferences.clickPause !== false) root.togglePause()
+    }
+  }
+  Controls.ToolButton {
+    id: segmentButton
+    objectName: "finarchySkipSegment"
+    anchors { right: video.right; top: video.top; margins: Style.space(16) }
+    z: 10
+    visible: !!root.skippableMarker
+    text: root.skippableMarker && root.skippableMarker.type === "Recap" ? qsTr("Skip recap") : qsTr("Skip intro")
+    Keys.onPressed: event => { root.revealControls(); event.accepted = false }
+    background: Rectangle {
+      radius: Style.space(4)
+      color: segmentButton.hovered || segmentButton.visualFocus ? "#dd222222" : "#99000000"
+      border.color: "#99ffffff"
+    }
+    contentItem: DetailText {
+      text: segmentButton.text
+      color: "white"
+      horizontalAlignment: Text.AlignHCenter
+      verticalAlignment: Text.AlignVCenter
+    }
+    onClicked: root.skipSegment()
+  }
+  Controls.ToolButton {
+    id:backOverlay
+    objectName:"finarchyPlayerBackButton"
+    anchors{left:video.left;top:video.top;margins:Style.space(16)}
+    width:Style.space(44);height:Style.space(40);z:10
+    opacity:root.hudOpacity;enabled:root.controlsShown
+    Behavior on opacity{NumberAnimation{duration:Style.duration(120);easing.type:Easing.OutCubic}}
+    Accessible.name:qsTr("Back to browsing")
+    Keys.onPressed: event => { root.revealControls(); event.accepted = false }
+    Controls.ToolTip.visible:root.controlsShown && hovered
+    Controls.ToolTip.text:Accessible.name
+    background:Rectangle{radius:Style.space(4);color:backOverlay.hovered?"#dd222222":"#99000000";border.color:"#66ffffff"}
+    contentItem:Canvas {
+      onPaint:{var ctx=getContext("2d");ctx.reset();ctx.strokeStyle="white";ctx.lineWidth=2;ctx.lineCap="round";ctx.lineJoin="round";var x=width/2,y=height/2;ctx.beginPath();ctx.moveTo(x+9,y);ctx.lineTo(x-9,y);ctx.moveTo(x-2,y-7);ctx.lineTo(x-9,y);ctx.lineTo(x-2,y+7);ctx.stroke()}
+    }
+    onClicked:root.service.stop()
+  }
+  Controls.ToolButton {
+    id:fullscreenOverlay
+    objectName:"finarchyFullscreenButton"
+    anchors{right:video.right;bottom:video.bottom;margins:Style.space(16)}
+    width:Style.space(44);height:Style.space(40);z:10
+    opacity:root.hudOpacity;enabled:root.controlsShown
+    Behavior on opacity{NumberAnimation{duration:Style.duration(120);easing.type:Easing.OutCubic}}
+    Accessible.name:root.fullscreen?qsTr("Exit fullscreen"):qsTr("Fullscreen")
+    Keys.onPressed: event => { root.revealControls(); event.accepted = false }
+    Controls.ToolTip.visible:root.controlsShown && hovered
+    Controls.ToolTip.text:Accessible.name
+    background:Rectangle{radius:Style.space(4);color:fullscreenOverlay.hovered?"#dd222222":"#99000000";border.color:"#66ffffff"}
+    contentItem:Canvas {
+      id:fullscreenIcon
+      Connections{target:root;function onFullscreenChanged(){fullscreenIcon.requestPaint()}}
+      onPaint:{
+        var ctx=getContext("2d");ctx.reset();ctx.strokeStyle="white";ctx.lineWidth=1.8;ctx.lineCap="square";ctx.lineJoin="miter"
+        var ox=(width-22)/2,oy=(height-18)/2
+        var paths=root.fullscreen?[[2,7,8,7,8,2],[14,2,14,7,20,7],[20,11,14,11,14,16],[8,16,8,11,2,11]]:[[2,7,2,2,8,2],[14,2,20,2,20,7],[20,11,20,16,14,16],[8,16,2,16,2,11]]
+        ctx.beginPath();paths.forEach(function(p){ctx.moveTo(ox+p[0],oy+p[1]);ctx.lineTo(ox+p[2],oy+p[3]);ctx.lineTo(ox+p[4],oy+p[5])});ctx.stroke()
+      }
+    }
+    onClicked:root.fullscreenRequested()
+  }
+  Rectangle {
+    objectName: "finarchySubtitleBackground"
+    anchors.horizontalCenter: video.horizontalCenter
+    y: root.preferences.subtitlePosition === "Top" ? Style.space(24) : Math.max(Style.space(12),video.height-height-Style.space(24)-(root.fullscreen&&root.controlsShown?controls.height:0)-root.nextUpInset)
+    width: Math.min(video.width - Style.space(32), subtitleText.implicitWidth + Style.space(24))
+    height: subtitleText.implicitHeight + Style.space(12)
+    visible: root.captionText !== ""
+    color: root.preferences.subtitleBackground === "None" ? "transparent" : root.preferences.subtitleBackground === "Opaque" ? "#000000" : "#99000000"
+    DetailText {
+      id: subtitleText
+      objectName: "finarchySubtitleText"
+      anchors.centerIn: parent
+      width: Math.min(implicitWidth, video.width - Style.space(56))
+      text: root.captionText
+      color: ({White:"white",Yellow:"yellow",Cyan:"cyan",Green:"#80ff80"})[root.preferences.subtitleColor] || "white"
+      font.pixelSize: Style.space(Math.max(12,Math.min(48,Number(root.preferences.subtitleSize)||24)))
+      font.bold: root.preferences.subtitleBold !== false
+      horizontalAlignment: Text.AlignHCenter
+      style: Text.Outline
+      styleColor: "black"
+    }
+  }
+  Rectangle {
+    anchors.centerIn: video
+    width: volumeText.implicitWidth + Style.space(32)
+    height: volumeText.implicitHeight + Style.space(20)
+    radius: Style.space(8)
+    color: "#bb000000"
+    visible: volumeFeedback.running
+    Text {
+      id: volumeText
+      anchors.centerIn: parent
+      text: qsTr("Volume %1%").arg(Math.round(audio.volume * 100))
+      color: "white"
+      font.family: Style.fontFamily
+      font.pixelSize: Style.space(20)
+    }
+  }
+  Rectangle {
+    anchors.fill:controls;anchors.margins:-Style.space(8)
+    z:4;visible:root.fullscreen;color:"#bb000000";radius:Style.space(4)
+    opacity:root.hudOpacity
+    Behavior on opacity{NumberAnimation{duration:Style.duration(120);easing.type:Easing.OutCubic}}
+  }
+  Column {
+    id: controls
+    objectName:"finarchyPlayerControls"
+    opacity:root.hudOpacity;enabled:root.controlsShown
+    z:5
+    Behavior on opacity{NumberAnimation{duration:Style.duration(120);easing.type:Easing.OutCubic}}
+    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Style.space(12);rightMargin:Style.space(root.fullscreen?76:12) }
+    spacing: Style.space(8)
+    Text {
+      width: parent.width
+      text: root.session ? root.session.title : ""
+      textFormat: Text.PlainText
+      color: "white"
+      font.family: Style.fontFamily
+      font.pixelSize: Style.space(15)
+      elide: Text.ElideRight
+    }
+    Controls.Slider {
+      id:seekSlider
+      objectName:"finarchySeekSlider"
+      Keys.onPressed: event => { root.revealControls(); event.accepted = false }
+      width: parent.width
+      from: 0
+      to: Math.max(1, root.durationMs)
+      value: media.position
+      enabled: media.seekable
+      onMoved: root.seek(value)
+    }
+    Flow {
+      width: parent.width
+      spacing: Style.space(12)
+      Button {
+        Keys.onPressed: event => { root.revealControls(); event.accepted = false }
+        text: !root.pausePriming && media.playbackState === MediaPlayer.PlayingState ? "Pause" : "Play"
+        bordered: true
+        onClicked: { root.togglePause(); root.forceActiveFocus() }
+      }
+      Button {
+        objectName:"finarchyRewindButton"
+        text:"↶ " + root.seekBackMs/1000
+        Accessible.name:qsTr("Rewind %1 seconds").arg(root.seekBackMs/1000)
+        bordered:true;enabled:media.seekable
+        Keys.onPressed:event=>{root.revealControls();event.accepted=false}
+        onClicked:{root.seek(media.position-root.seekBackMs);root.forceActiveFocus()}
+      }
+      Button {
+        objectName:"finarchyForwardButton"
+        text:root.seekForwardMs/1000 + " ↷"
+        Accessible.name:qsTr("Fast forward %1 seconds").arg(root.seekForwardMs/1000)
+        bordered:true;enabled:media.seekable
+        Keys.onPressed:event=>{root.revealControls();event.accepted=false}
+        onClicked:{root.seek(media.position+root.seekForwardMs);root.forceActiveFocus()}
+      }
+      Text {
+        objectName:"finarchyPlaybackTime"
+        text: {
+          var finish=root.finishTime(root.wallClock,media.position,root.durationMs,media.playbackRate)
+          return root.clock(media.position)+" - "+root.clock(root.durationMs)
+            +(finish ? " · "+qsTr("Ends at %1").arg(finish) : "")
+        }
+        textFormat:Text.PlainText
+        color: "white"
+        font.family: Style.fontFamily
+      }
+      Controls.ToolButton {
+        id: volumeButton
+        objectName: "finarchyMuteButton"
+        width: Style.space(36)
+        height: Style.space(32)
+        Accessible.name: root.userMuted ? qsTr("Unmute") : qsTr("Mute")
+        Keys.onPressed: event => { root.revealControls(); event.accepted = false }
+        Controls.ToolTip.visible: root.controlsShown && hovered
+        Controls.ToolTip.text: Accessible.name
+        background: Rectangle { radius: Style.space(4); color: volumeButton.hovered ? "#dd222222" : "#99000000"; border.color: "#66ffffff" }
+        contentItem: Canvas {
+          id: volumeIcon
+          Connections {
+            target: root
+            function onUserMutedChanged() { volumeIcon.requestPaint() }
+          }
+          Connections {
+            target: volumeSlider
+            function onValueChanged() { volumeIcon.requestPaint() }
+          }
+          onPaint: {
+            var ctx=getContext("2d");ctx.reset();ctx.fillStyle="white";ctx.strokeStyle="white";ctx.lineWidth=2;ctx.lineCap="round";ctx.lineJoin="round"
+            var x=width/2,y=height/2
+            ctx.beginPath();ctx.moveTo(x-10,y-4);ctx.lineTo(x-5,y-4);ctx.lineTo(x+1,y-9);ctx.lineTo(x+1,y+9);ctx.lineTo(x-5,y+4);ctx.lineTo(x-10,y+4);ctx.closePath();ctx.fill()
+            if(root.userMuted || volumeSlider.value===0) {
+              ctx.beginPath();ctx.moveTo(x+5,y-5);ctx.lineTo(x+11,y+5);ctx.moveTo(x+11,y-5);ctx.lineTo(x+5,y+5);ctx.stroke()
+            } else {
+              ctx.beginPath();ctx.arc(x+1,y,6,-Math.PI/3,Math.PI/3);ctx.stroke()
+              ctx.beginPath();ctx.arc(x+1,y,10,-Math.PI/3,Math.PI/3);ctx.stroke()
+            }
+          }
+        }
+        onClicked: root.toggleMute()
+      }
+      Controls.Slider {
+        id: volumeSlider
+        objectName:"finarchyVolumeSlider"
+        Keys.onPressed: event => { root.revealControls(); event.accepted = false }
+        onMoved:root.volumeChangedByUser()
+        width: Style.space(100)
+        from: 0
+        to: 1
+        value:root.userMuted?0:root.configuredVolume()
+      }
+      QualitySelector {
+        id:qualitySelector
+        quality:(root.session || {}).quality || "direct"
+        width:Math.min(parent.width,Style.space(360))
+        enabled:root.controlsShown
+        onQualityChosen:value=>{root.revealControls();if(value!==((root.session || {}).quality || "direct"))root.service.changePlaybackOptions(value,root.selectedAudio,root.sample())}
+        Keys.onPressed:event=>{root.revealControls();event.accepted=false}
+      }
+      AudioSelector {
+        id:audioSelector
+        width:Math.min(Style.space(280),parent.width)
+        tracks:root.session?root.session.audioTracks || []:[]
+        selectedTrack:root.selectedAudio
+        Keys.onPressed:event=>{root.revealControls();event.accepted=false}
+        onHighlightedIndexChanged:if(popup.visible)root.revealControls()
+        onChosen:trackIndex=>root.selectAudio(trackIndex)
+      }
+      SubtitleSelector {
+        id:subtitleSelector
+        Keys.onPressed: event => { root.revealControls(); event.accepted = false }
+        onHighlightedIndexChanged:if(popup.visible)root.revealControls()
+        width: Math.min(Style.space(280), parent.width)
+        tracks: root.session ? root.session.subtitles || [] : []
+        selectedTrack: root.selectedSubtitle
+        onChosen: trackIndex => { root.selectSubtitle(trackIndex); root.forceActiveFocus() }
+      }
+    }
+    DetailText {
+      width: parent.width
+      visible: root.subtitleLoading || root.subtitleError !== "" || root.audioError !== ""
+      text: root.audioError || (root.subtitleLoading ? qsTr("Loading subtitles…") : root.subtitleError)
+      color: root.subtitleError !== "" ? Commons.Color.urgent : "white"
+    }
+    Text {
+      objectName: "finarchyPlaybackStatus"
+      width: parent.width
+      wrapMode: Text.WordWrap
+      visible: root.streamStalled || media.mediaStatus === MediaPlayer.LoadingMedia || media.mediaStatus === MediaPlayer.BufferingMedia
+      text: root.streamStalled ? qsTr("Playback stalled. Check your connection or go back and try again.") : qsTr("Loading video…")
+      color: "white"
+      font.family: Style.fontFamily
+    }
+  }
+}

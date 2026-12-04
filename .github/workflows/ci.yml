@@ -1,0 +1,96 @@
+name: Backend and installer checks
+
+on:
+  push:
+    branches: [main, 'hardening/**', 'staging/**']
+    # Staging branch CI covers the same commit; do not duplicate it for stage tags.
+    tags: ['v*', '!v*-stage.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source without retaining credentials
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare stable Rust and verify runner tools
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          command -v python3 cc make jq node
+      - name: Formatting
+        run: cargo fmt -- --check
+      - name: Clippy including test targets
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Rust unit tests
+        run: cargo test --locked
+      - name: Locked release build
+        run: cargo build --release --locked
+      - name: Isolated mock-protocol tests
+        env:
+          FINARCHY_TEST_BIN: ${{ github.workspace }}/target/release/finarchy
+        run: python3 tests/protocol.py
+      - name: Isolated connection and discovery tests
+        env:
+          FINARCHY_TEST_BIN: ${{ github.workspace }}/target/release/finarchy
+        run: python3 tests/discovery.py
+      - name: Installer syntax and synthetic-profile regressions
+        run: |
+          bash -n scripts/finarchy-setup
+          python3 tests/setup.py
+      - name: Version consistency and offline documentation links
+        run: python3 tests/metadata.py
+      - name: Offline identity and lab safety guards (no server or desktop access)
+        run: |
+          python3 tests/lab/test-resumed-identity.py
+          python3 tests/lab/test-admin-harness.py
+          python3 tests/lab/test-library-harness.py
+          python3 tests/lab/test-endurance-harness.py
+      - name: Disposable lab definition (no daemon or server start)
+        run: python3 tests/lab/check-compose.py
+      - name: Diff whitespace
+        run: git diff --check
+      - name: Prepare candidate backend and record checksum
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          package="$RUNNER_TEMP/finarchy-backend"
+          file="finarchy-linux-x86_64-$GITHUB_SHA"
+          mkdir "$package"
+          install -m755 "target/release/finarchy" "$package/$file"
+          cd "$package"
+          sha256sum "$file" > SHA256SUMS
+          {
+            printf '### Finarchy Linux x86-64 candidate\n\n'
+            printf 'Source commit: `%s`\n\n' "$GITHUB_SHA"
+            printf '```\n'
+            cat SHA256SUMS
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the checked backend for private candidate testing
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: finarchy-linux-x86_64-${{ github.sha }}
+          path: ${{ runner.temp }}/finarchy-backend/
+          if-no-files-found: error
+          retention-days: 30
+
+# Only a manually dispatched run uploads a candidate artifact. This job does not
+# install Finarchy, access a real Jellyfin, publish a release or claim QML/Wayland coverage.
+# Native shell checks require a separate Omarchy environment and remain a manual release gate.

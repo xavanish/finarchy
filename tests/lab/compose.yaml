@@ -1,0 +1,44 @@
+# Explicitly approved disposable lab only. Never mount a real Jellyfin directory.
+name: finarchy-validation-lab
+services:
+  jellyfin:
+    image: ${FINARCHY_LAB_IMAGE:?Set an approved official jellyfin/jellyfin image with sha256 digest}
+    user: "${FINARCHY_LAB_UID:?Set desktop user UID}:${FINARCHY_LAB_GID:?Set desktop user GID}"
+    restart: "no"
+    read_only: true
+    cpus: 2.0
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 256
+    environment:
+      DOTNET_PROCESSOR_COUNT: "2"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Host access uses loopback-relay.py: Docker internal networks intentionally
+    # have no external gateway, and newer Docker versions ignore published ports.
+    volumes:
+      - type: bind
+        source: ${FINARCHY_LAB_ROOT:?Use a new dedicated lab directory}/config
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${FINARCHY_LAB_ROOT:?Use a new dedicated lab directory}/cache
+        target: /cache
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${FINARCHY_LAB_ROOT:?Use a new dedicated lab directory}/media
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
+    networks:
+      - sandbox
+networks:
+  sandbox:
+    internal: true

@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="${FINARCHY_TEST_OUTPUT:-$(mktemp -d -t finarchy-ui-XXXXXX)}"
+mkdir -p "$WORK"
+server_pid=""
+restore_focus=false
+cleanup(){
+  if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
+  if [[ "$restore_focus" == true && -f "$WORK/focus-before.private.json" ]]; then
+    python3 - "$WORK/focus-before.private.json" <<'PY' || true
+import json,re,subprocess,sys
+from pathlib import Path
+try:
+    before=json.loads(Path(sys.argv[1]).read_text())
+    address=before.get('address','')
+    clients=json.loads(subprocess.check_output(['hyprctl','clients','-j']))
+    if re.fullmatch(r'0x[0-9a-fA-F]+',address) and any(c['address']==address for c in clients):
+        subprocess.run(['hyprctl','eval','hl.dispatch(hl.dsp.focus({window="address:'+address+'"}))'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+except (OSError,ValueError,subprocess.SubprocessError):
+    pass
+PY
+  fi
+  if [[ -z "${FINARCHY_TEST_OUTPUT:-}" ]]; then rm -rf "$WORK"; fi
+}
+trap cleanup EXIT
+for module in Commons services; do
+  ln -sfn "/usr/share/omarchy/shell/$module" "$WORK/$module"
+done
+# Offscreen has no layer-shell backend. Keep native Wayland on the real kit;
+# substitute only KeyboardPanel's surface, not the plugin actions/menu contents.
+if [[ "${FINARCHY_TEST_PLATFORM:-offscreen}" == offscreen ]]; then
+  if [[ -L "$WORK/Ui" ]]; then rm "$WORK/Ui"; fi
+  mkdir -p "$WORK/Ui"
+  for file in /usr/share/omarchy/shell/Ui/*; do ln -sfn "$file" "$WORK/Ui/${file##*/}"; done
+  ln -sfn "$ROOT/tests/keyboard-panel-offscreen.qml" "$WORK/Ui/KeyboardPanel.qml"
+else
+  ln -sfn /usr/share/omarchy/shell/Ui "$WORK/Ui"
+fi
+# Optional source override permits a negative-control run against an old snapshot.
+ln -sfn "${FINARCHY_TEST_UI_ROOT:-$ROOT/ui}" "$WORK/ui"
+SCENARIO="${FINARCHY_TEST_SCENARIO:-ui}"
+case "$SCENARIO" in ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
+cp "$ROOT/tests/$SCENARIO.qml" "$WORK/shell.qml"
+if [[ "$SCENARIO" == branding ]]; then printf 'not an image' > "$WORK/retry-logo.png"; fi
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=blue:s=640x360:r=24 \
+  -f lavfi -i anullsrc=r=44100:cl=mono -f lavfi -i anullsrc=r=44100:cl=stereo \
+  -map 0:v -map 1:a -map 2:a -metadata:s:a:0 language=eng -metadata:s:a:1 language=ell \
+  -t 6 -c:v libx264 -pix_fmt yuv420p -c:a aac "$WORK/sample.mp4"
+if [[ "$SCENARIO" == ui ]]; then
+  # A longer synthetic clip lets both +/-15s buttons and actual arrow keys seek
+  # without hitting EndOfMedia or substituting a mocked seek implementation.
+  ffmpeg -hide_banner -loglevel error -y -stream_loop -1 -i "$WORK/sample.mp4" -t 40 -map 0 -c copy "$WORK/transport.mp4"
+fi
+if [[ "$SCENARIO" == streaming ]]; then
+  ffmpeg -hide_banner -loglevel error -y -stream_loop 1 -i "$WORK/sample.mp4" -t 12 \
+    -map 0:v -map 0:a:0 -c:v libx264 -pix_fmt yuv420p -g 48 -sc_threshold 0 -c:a aac \
+    -f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type vod "$WORK/stream.m3u8"
+  rm -f "$WORK/http-port"
+  python3 -u - "$WORK" >"$WORK/http.log" 2>&1 <<'PY' &
+import http.server,sys
+from pathlib import Path
+from functools import partial
+root=Path(sys.argv[1]);server=http.server.ThreadingHTTPServer(('127.0.0.1',0),partial(http.server.SimpleHTTPRequestHandler,directory=str(root)))
+(root/'http-port').write_text(str(server.server_port)+'\n');server.serve_forever()
+PY
+  server_pid=$!
+  for attempt in {1..100}; do [[ ! -s "$WORK/http-port" ]] || break; sleep 0.02; done
+  read -r port < "$WORK/http-port"
+  export FINARCHY_TEST_HLS="http://127.0.0.1:$port/stream.m3u8"
+  export QT_FFMPEG_PROTOCOL_WHITELIST="file,http,tcp,crypto,data"
+fi
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=maroon:s=300x450 \
+  -frames:v 1 "$WORK/poster.png"
+ffmpeg -hide_banner -loglevel error -y -f lavfi \
+  -i 'color=c=0x6c5ce7:s=192x192,drawbox=x=45:y=56:w=24:h=24:color=white:t=fill,drawbox=x=123:y=56:w=24:h=24:color=white:t=fill,drawbox=x=65:y=121:w=62:h=12:color=white:t=fill' \
+  -frames:v 1 "$WORK/avatar.png"
+export FINARCHY_TEST_AVATAR="$(base64 -w0 "$WORK/avatar.png")"
+export FINARCHY_TEST_DIR="$WORK" QT_FORCE_STDERR_LOGGING=1
+export QT_QPA_PLATFORM="${FINARCHY_TEST_PLATFORM:-offscreen}"
+if [[ "$QT_QPA_PLATFORM" == offscreen ]]; then export QT_QUICK_BACKEND=software; fi
+# Snapshot immediately before opening a native test window; restore only if it
+# still exists. Never replace/close the user's application to give tests focus.
+if [[ "$QT_QPA_PLATFORM" == wayland ]]; then
+  hyprctl activewindow -j > "$WORK/focus-before.private.json"
+  restore_focus=true
+fi
+# Keep the original 35-second deadline: readiness is not a longer blind sleep.
+timeout 35 quickshell --no-color -p "$WORK/shell.qml" 2>&1 | tee "$WORK/ui.log"
+if grep -Eq 'TypeError|ReferenceError|Error: |Binding loop|Cannot assign|Unable to assign|ERROR|Failed to load configuration' "$WORK/ui.log"; then
+  echo "QML runtime regression detected" >&2
+  exit 1
+fi

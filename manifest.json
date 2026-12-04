@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.xavanish.finarchy",
+  "name": "Finarchy",
+  "version": "0.2.7",
+  "author": "Avanish",
+  "license": "MIT",
+  "description": "Experimental native Jellyfin client for Omarchy: library browsing, in-window playback, five saved servers, personal settings and guarded administration.",
+  "kinds": [
+    "service",
+    "bar-widget",
+    "panel"
+  ],
+  "entryPoints": {
+    "service": "ui/Service.qml",
+    "barWidget": "ui/BarWidget.qml",
+    "panel": "ui/App.qml"
+  },
+  "barWidget": {
+    "displayName": "Finarchy",
+    "description": "Browse your Jellyfin libraries, inspect titles, manage media through poster menus, and play videos inside Finarchy.",
+    "category": "Media",
+    "aliases": ["jellyfin", "movies", "shows", "continue", "subtitles"],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "showBarIcon": true
+    },
+    "schema": [
+      {
+        "key": "showBarIcon",
+        "type": "boolean",
+        "label": "Show the icon in the bar",
+        "defaultValue": true,
+        "description": "Turn this off to keep the widget hidden. Open the window with a keybinding: o.bind(\"SUPER + SHIFT + J\", \"Finarchy\", \"omarchy shell shell toggle io.github.xavanish.finarchy '{}'\")"
+      }
+    ]
+  }
+}
