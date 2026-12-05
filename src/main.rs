@@ -360,6 +360,7 @@ fn http_get(url: &str, token: &str) -> Result<Value, String> {
 }
 
 fn http_post(url: &str, body: &Value, device_id: &str) -> Result<Value, String> {
+    servers::require_credential_transport(url)?;
     // Jellyfin 12 no longer accepts the legacy `X-Emby-Authorization` header on
     // this endpoint; it answers 400 "Error processing request". `Authorization`
     // with the MediaBrowser scheme works on 10.9 and newer.
@@ -478,6 +479,13 @@ fn status(state: &State) -> Value {
     } else {
         Ok(client_settings::defaults())
     };
+    let saved_connections = connections::list(state);
+    let connection_error = if state.config.server.is_empty() {
+        None
+    } else {
+        servers::credential_address(&state.config.server).err()
+    }
+    .or_else(|| saved_connections.as_ref().err().cloned());
     json!({
         "clientSettings": native.as_ref().ok(),
         "clientSettingsError": native.as_ref().err(),
@@ -488,8 +496,8 @@ fn status(state: &State) -> Value {
         "temporaryConnectionId": state.temporary.as_ref().map(|session| &session.selected),
         "playbackSync": state.reporter.status(&state.config),
         "servers": servers::settings(state),
-        "connections": connections::list(state).ok(),
-        "connectionError": connections::list(state).err(),
+        "connections": saved_connections.ok(),
+        "connectionError": connection_error,
         "mpv": mpv_available(),
         "playing": state.playing.as_ref().map(|p| json!({
             "itemId": p.item_id,
@@ -500,7 +508,7 @@ fn status(state: &State) -> Value {
 
 fn login(state: &mut State, params: &Value) -> Result<Value, String> {
     state.switching.invalidate();
-    let server = servers::address(&normalize_server(&string_of(params, "server"))?)?;
+    let server = servers::credential_address(&normalize_server(&string_of(params, "server"))?)?;
     let selected = string_of(params, "connectionId");
     let selected = if selected.is_empty() {
         state
@@ -1140,7 +1148,8 @@ fn stop(state: &mut State) -> Value {
 
 fn main() {
     let config = Config::load();
-    let token = connections::active_scope(&config)
+    let token = servers::credential_address(&config.server)
+        .and_then(|_| connections::active_scope(&config))
         .ok()
         .and_then(|scope| load_token(&scope));
     let reporter = Arc::new(playback::Reporter::new(&config, token.as_deref()));

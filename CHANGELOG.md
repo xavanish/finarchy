@@ -2,6 +2,7 @@
 
 ## 0.2.8 — Marketplace candidate
 
+- Require HTTPS for sign-in and saved sessions on network addresses. HTTP remains available for literal loopback IPs, and an HTTPS session cannot switch to an HTTP alias.
 - Bundle the verified Linux x86‑64 helper for one-step installation through Omarchy’s **Add Plugin** flow.
 - Add **Previous episode** and **Next episode** to the player. They follow Jellyfin’s order across seasons and save the current playback position before switching.
 - Reorganize keyboard shortcuts into Navigation and Playback with keycaps and the active Omarchy popup palette. Open or close with `?`, or dismiss with `Esc` or `Enter`.

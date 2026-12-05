@@ -435,6 +435,45 @@ class Discovery(unittest.TestCase):
         self.login(1);self.assertTrue(self.select(0)["configured"])
         self.shutdown();self.start();self.assertTrue(self.rpc("status")["configured"])
         self.assertEqual(len(self.rpc("connections")["entries"]),2)
+
+    def test_insecure_saved_address_is_preserved_but_never_contacted_for_sign_in(self):
+        self.shutdown()
+        server = self.servers[0]
+        # A reachable non-literal hostname exercises the denial without
+        # performing a request to an external machine.
+        old_url = self.url(0).replace("127.0.0.1", "localhost")
+        config = self.root / "config/finarchy/config.json"
+        token = self.root / "data/finarchy/token"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        token.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({
+            "server": old_url, "userId": server.user, "userName": "Legacy viewer",
+            "serverId": server.identity, "remoteServer": self.url(1),
+        }))
+        token.write_text(server.token)
+        token.chmod(0o600)
+        original_config = config.read_bytes()
+        self.start()
+
+        status = self.rpc("status")
+        self.assertFalse(status["configured"])
+        self.assertIn("Use HTTPS", status["connectionError"])
+        entry = status["connections"]["entries"][0]
+        self.assertEqual(entry["url"], old_url)
+        self.assertIn("Use HTTPS", self.rpc(
+            "connections", error=True, action="select", id=entry["id"], operation="legacy-http"))
+        self.assertIn("Use HTTPS", self.rpc(
+            "login", error=True, server=old_url, user="viewer", password="synthetic-password"))
+        self.assertEqual((server.gets, server.posts), ([], []))
+        self.assertEqual(config.read_bytes(), original_config)
+        self.assertEqual(token.read_text(), server.token)
+
+        new_url = "https://jellyfin.example.invalid"
+        edited = self.rpc("connections", action="edit", confirmed=True, id=entry["id"],
+                          expectedName=entry["name"], expectedUrl=old_url, name=entry["name"], url=new_url)
+        self.assertEqual(edited["status"]["server"], new_url)
+        self.assertFalse(edited["status"]["configured"])
+        self.assertFalse(token.exists())
     def test_last_server_can_be_removed_and_credentials_are_private(self):
         self.login(0);entry=self.entry(0)
         config=self.root/"config/finarchy/connections.json"
