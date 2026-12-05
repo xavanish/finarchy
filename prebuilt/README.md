@@ -7,14 +7,17 @@ when present; otherwise it runs the bundled copy. It makes no download itself.
 
 ## Build provenance
 
-- [Public build run 47561130183](https://github.com/xavanish/finarchy/actions/runs/47561130183)
-- [Source commit `9ffb7d93a268012ac41cf422acd4d57410791ef4`](https://github.com/xavanish/finarchy/tree/9ffb7d93a268012ac41cf422acd4d57410791ef4)
+- [Public build run 47562671089](https://github.com/xavanish/finarchy/actions/runs/47562671089)
+- [Build log with the executable SHA‑256 (step 16)](https://github.com/xavanish/finarchy/actions/runs/47562671089/job/145807324407#step:16:1)
+- [Source commit `2eb879f5b18774f98b12dcdad84bed257dadc5f5`](https://github.com/xavanish/finarchy/tree/2eb879f5b18774f98b12dcdad84bed257dadc5f5)
 - Build: Ubuntu 24.04 x86‑64, Rust 1.100.1, `cargo build --release --locked`
-- [GitHub Actions artifact 15950330476](https://github.com/xavanish/finarchy/actions/runs/47561130183/artifacts/15950330476)
-- Archive SHA‑256: `6b581885fd0ff93c0b75c974f6287f0931723e5aa8e679fa64516ae0a07f6535`
+- [GitHub Actions artifact 15950997364](https://github.com/xavanish/finarchy/actions/runs/47562671089/artifacts/15950997364)
+- Archive SHA‑256: `34e6f64355abba1ed0714e5f7397b9d3138c91e7c1f1608c14bf71a28e0c60bf`
 - Executable SHA‑256: `48d1d7b6d671dbb901fbb8e9dc8d6c9e654b03b71f75461b1855e141dd556eca`
 
-From the repository root, verify the bundled copy with:
+The rebuild produced the same bytes as `linux-x86_64/finarchy`. Step 16 logs
+the SHA‑256 of the executable before upload. From the repository root, verify
+the bundled copy with:
 
 ```sh
 sha256sum --strict -c prebuilt/SHA256SUMS
