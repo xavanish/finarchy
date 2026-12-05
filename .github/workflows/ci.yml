@@ -2,7 +2,7 @@ name: Backend and installer checks
 
 on:
   push:
-    branches: [main, 'hardening/**', 'staging/**']
+    branches: [main, 'hardening/**', 'staging/**', 'marketplace/**']
     # Staging branch CI covers the same commit; do not duplicate it for stage tags.
     tags: ['v*', '!v*-stage.*']
   pull_request:
@@ -62,6 +62,19 @@ jobs:
         run: python3 tests/lab/check-compose.py
       - name: Diff whitespace
         run: git diff --check
+      - name: Verify the bundled backend and its source
+        if: hashFiles('prebuilt/**') != ''
+        run: |
+          set -euo pipefail
+          test -x prebuilt/linux-x86_64/finarchy
+          test -s prebuilt/THIRD-PARTY-NOTICES.txt
+          test ! -e bin/finarchy
+          sha256sum --strict -c prebuilt/SHA256SUMS
+          git ls-tree -r HEAD -- src Cargo.lock Cargo.toml | sha256sum --strict -c prebuilt/SOURCES.sha256
+          profile="$(mktemp -d)"
+          printf '%s\n' '{"jsonrpc":"2.0","id":"prebuilt","method":"status"}' |
+            env -i HOME="$profile" PATH=/usr/bin:/bin scripts/finarchy-backend |
+            jq -e '.id == "prebuilt" and .result.configured == false and .result.playing == null'
       - name: Prepare candidate backend and record checksum
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -82,7 +95,7 @@ jobs:
             cat SHA256SUMS
             printf '```\n'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload the checked backend for private candidate testing
+      - name: Upload the checked candidate backend
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

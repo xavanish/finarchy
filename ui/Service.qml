@@ -16,7 +16,7 @@ Item {
 
   readonly property string pluginDir: decodeURIComponent(String(Qt.resolvedUrl(".."))
     .replace(/^file:\/\//, "")).replace(/\/$/, "")
-  readonly property string executable: Quickshell.env("FINARCHY_BIN") || (pluginDir + "/bin/finarchy")
+  readonly property string executable: Quickshell.env("FINARCHY_BIN") || (pluginDir + "/scripts/finarchy-backend")
   // Allows isolated state-machine tests without launching a real saved session.
   property bool backendEnabled: true
 
@@ -1532,7 +1532,7 @@ Item {
       root.closeProfile()
       root.clearAccount()
       root.ready = false
-      root._startupError = "The backend stopped. Is " + root.executable + " built?"
+      root._startupError = qsTr("The Finarchy backend stopped. See the README for installation help.")
     }
   }
 

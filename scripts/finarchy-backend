@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+
+# Local builds and the explicitly installed prebuilt remain available.
+if [[ -x "$root/bin/finarchy" ]]; then
+  exec "$root/bin/finarchy" "$@"
+fi
+
+if [[ "$(uname -s):$(uname -m)" == Linux:x86_64 && -x "$root/prebuilt/linux-x86_64/finarchy" ]]; then
+  exec "$root/prebuilt/linux-x86_64/finarchy" "$@"
+fi
+
+printf '%s\n' 'Finarchy: no backend for this system. See the README for source installation.' >&2
+exit 127
