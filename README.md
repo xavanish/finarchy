@@ -2,7 +2,7 @@
 
 **Your Jellyfin library, right from the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your Omarchy theme.
 
-**v0.2.8 · Experimental** · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+**v0.2.8 · Work in progress** · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
 ![Finarchy Home with Continue watching, libraries, and Next Up in a fictional demo library](docs/screenshots/home.png)
 
@@ -57,14 +57,12 @@ You can also open the guide with **Shortcuts** on Home, or close it with **Esc**
 
 ## Good to know
 
-Finarchy is still experimental. Some video and subtitle formats may not work, and the administration screens cover only part of Jellyfin’s web dashboard. See the [user guide](docs/user-guide.md) for what’s supported.
+Finarchy is a work in progress, and we’ll keep maintaining and improving it. Some video and subtitle formats may not work, and the administration screens cover only part of Jellyfin’s web dashboard. See the [user guide](docs/user-guide.md) for what’s supported.
 
 Finarchy doesn’t save your password. It remembers your sign-in on this computer and sends watch progress to Jellyfin so you can resume on another device. Don’t share copied stream links or unedited logs; they can contain information that gives someone access to your session.
 
-## Help
+## Help and contributions
 
-- [User guide](docs/user-guide.md)
-- [Report a problem](https://github.com/xavanish/finarchy/issues)
-- [Development and testing](CONTRIBUTING.md)
+Feedback, bug reports, and pull requests are welcome. Tell us what works well or [open an issue](https://github.com/xavanish/finarchy/issues) for something you’d like to see improved. If you’d like to send a pull request, see the [contributing guide](CONTRIBUTING.md).
 
 The screenshots show a fictional demo library. Finarchy is an independent project and isn’t affiliated with Jellyfin.

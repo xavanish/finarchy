@@ -30,7 +30,7 @@ nothing and does not start a scan.
 
 [README](../README.md) · [Testing](testing.md) · [Protocol](protocol.md)
 
-Finarchy is experimental. Try write operations on a disposable Jellyfin server
+Finarchy is a work in progress. Try write operations on a disposable Jellyfin server
 before relying on its administration tools for an important library.
 
 The home screen shows all accessible libraries (including empty ones), a Continue
