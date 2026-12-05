@@ -112,9 +112,10 @@ class ProtocolTest(unittest.TestCase):
                     fixture.public_tokens.append(self.headers.get("Authorization"))
                     if getattr(fixture,"public_info_status",200)!=200:
                         self.send_response(fixture.public_info_status);self.send_header("Content-Length","0");self.end_headers();return
-                    if self.headers.get("Host", "").startswith("localhost:"):
+                    remote = self.server is not fixture.server
+                    if remote:
                         time.sleep(fixture.remote_delay)
-                    self.json_response({"Id":fixture.remote_public_id if self.headers.get("Host", "").startswith("localhost:") else fixture.server_public_id,"ServerName":fixture.branding_name})
+                    self.json_response({"Id":fixture.remote_public_id if remote else fixture.server_public_id,"ServerName":fixture.branding_name})
                     return
                 if self.path in ("/Branding/Configuration","/test-logo.png"):
                     fixture.public_tokens.append(self.headers.get("Authorization"))
@@ -431,6 +432,13 @@ class ProtocolTest(unittest.TestCase):
 
     def start_backend(self):
         self.process=subprocess.Popen([self.binary],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=self.environment)
+
+    def remote_address(self):
+        remote = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.server.RequestHandlerClass)
+        threading.Thread(target=remote.serve_forever, daemon=True).start()
+        self.addCleanup(remote.server_close)
+        self.addCleanup(remote.shutdown)
+        return f"http://127.0.0.1:{remote.server_port}"
 
     def crash_backend(self):
         self.process.kill();self.process.wait(timeout=3)
@@ -886,7 +894,7 @@ class ProtocolTest(unittest.TestCase):
 
     def test_cancel_slow_server_switch_is_immediate_and_can_select_again(self):
         self.profile_user["Id"]="abcdef"
-        remote=f"http://localhost:{self.server.server_port}"
+        remote=self.remote_address()
         self.call("server",{"action":"save","local":self.address,"remote":remote})
         self.remote_delay=1.2
         count=len(self.public_tokens)
@@ -899,14 +907,14 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(self.call("server",{"action":"switch","kind":"local"})["result"]["server"],self.address)
         late=self.wait_response("slow-switch")
         self.assertIn("cancelled",late["error"]["message"])
-        self.assertFalse(any(host.startswith("localhost:") for host in self.me_hosts))
+        self.assertNotIn(urlsplit(remote).netloc,self.me_hosts)
         self.assertEqual(self.call("status")["result"]["server"],self.address)
         config=json.loads((Path(self.directory.name)/"config/finarchy/config.json").read_text())
         self.assertEqual(config["server"],self.address)
 
     def test_cancel_prepared_server_never_commits(self):
         self.profile_user["Id"]="abcdef"
-        remote=f"http://localhost:{self.server.server_port}"
+        remote=self.remote_address()
         self.call("server",{"action":"save","local":self.address,"remote":remote})
         prepared=self.call("server",{"action":"switch","kind":"remote","operation":"prepared"})
         self.assertTrue(prepared["result"]["prepared"])
@@ -916,7 +924,7 @@ class ProtocolTest(unittest.TestCase):
 
     def test_cancel_crossing_commit_reply_restores_previous_route(self):
         self.profile_user["Id"]="abcdef"
-        remote=f"http://localhost:{self.server.server_port}"
+        remote=self.remote_address()
         self.call("server",{"action":"save","local":self.address,"remote":remote})
         self.call("server",{"action":"switch","kind":"remote","operation":"race"})
         committed=self.call("server",{"action":"commit","operation":"race"})
@@ -927,7 +935,7 @@ class ProtocolTest(unittest.TestCase):
 
     def test_stale_cancel_cannot_change_a_new_server_selection(self):
         self.profile_user["Id"]="abcdef"
-        remote=f"http://localhost:{self.server.server_port}"
+        remote=self.remote_address()
         self.call("server",{"action":"save","local":self.address,"remote":remote})
         self.call("server",{"action":"switch","kind":"local","operation":"old"})
         self.call("server",{"action":"switch","kind":"remote","operation":"new"})
@@ -937,7 +945,7 @@ class ProtocolTest(unittest.TestCase):
 
     def test_server_aliases_switch_without_signing_out(self):
         self.profile_user["Id"]="abcdef"
-        remote=f"http://localhost:{self.server.server_port}"
+        remote=self.remote_address()
         result=self.call("server",{"action":"save","local":self.address,"remote":remote})["result"]
         self.assertEqual(result["remote"],remote)
         switched=self.call("server",{"action":"switch","kind":"remote"})["result"]
@@ -948,7 +956,7 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(self.writes,[])
 
     def test_server_alias_mismatch_never_receives_authentication(self):
-        remote=f"http://localhost:{self.server.server_port}"
+        remote=self.remote_address()
         self.call("server",{"action":"save","local":self.address,"remote":remote})
         self.remote_public_id="badbad"
         self.assertIn("different Jellyfin",self.call("server",{"action":"switch","kind":"remote"})["error"]["message"])
@@ -965,7 +973,7 @@ class ProtocolTest(unittest.TestCase):
 
     def test_server_switch_does_not_require_the_previous_route(self):
         self.profile_user["Id"]="abcdef"
-        remote=f"http://localhost:{self.server.server_port}"
+        remote=self.remote_address()
         self.call("server",{"action":"save","local":self.address,"remote":remote})
         self.process.stdin.close();self.process.wait(timeout=4);self.process.stdout.close()
         path=Path(self.directory.name)/"config/finarchy/config.json"
@@ -2352,7 +2360,7 @@ class ProtocolTest(unittest.TestCase):
         self.logo_status=503
         path=Path(self.directory.name)/"config/finarchy/config.json"
         original=json.loads(path.read_text())
-        for change in ({"userId":"different-user"},{"server":self.address.replace("127.0.0.1","localhost")}):
+        for change in ({"userId":"different-user"},{"server":self.remote_address()}):
             self.process.stdin.close();self.process.wait(timeout=5);self.process.stdout.close()
             path=Path(self.directory.name)/"config/finarchy/config.json"
             config=dict(original);config.update(change);path.write_text(json.dumps(config))
@@ -2384,7 +2392,7 @@ class ProtocolTest(unittest.TestCase):
         self.assertFalse(any("must-not-follow" in p for p in self.requests))
         self.branding_status=302
         self.assertEqual(self.call("branding")["result"]["name"],self.branding_name)
-        self.call("server",{"action":"save","local":self.address,"remote":self.address.replace('127.0.0.1','localhost')})
+        self.call("server",{"action":"save","local":self.address,"remote":self.remote_address()})
         self.server_public_id="other-server"
         self.assertIn("identity",self.call("branding")["error"]["message"])
 

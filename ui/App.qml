@@ -726,7 +726,7 @@ Item {
               objectName:"finarchyLoginServer"
               width: parent.width
               text: root.service ? root.service.server : ""
-              placeholderText: "http://192.168.1.10:8096"
+              placeholderText: "https://jellyfin.example.com"
               onAccepted: userField.forceActiveFocus()
             }
 

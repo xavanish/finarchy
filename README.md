@@ -39,6 +39,8 @@ For development or systems that can’t use the Linux x86‑64 bundle, see the [
 
 Click the **Finarchy** icon in the Omarchy bar. Enter the same **server address** you use to open Jellyfin in your browser, then enter your Jellyfin username and password.
 
+Use **HTTPS** for Jellyfin on another machine, including on a home network. HTTP is accepted only at a loopback IP such as `127.0.0.1` or `[::1]`. If you already saved a network HTTP address, edit it under **Server → Manage servers** and sign in again using HTTPS.
+
 | Shortcut | What it does |
 | --- | --- |
 | `Space` | Play or pause |

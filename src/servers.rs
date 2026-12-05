@@ -1,5 +1,4 @@
-//! Two routes to the same Jellyfin server. Never send a token to an alias
-//! until its public server ID has been checked against the trusted identity.
+//! Verify transport, server identity, and account before reusing a saved login.
 use crate::{
     json, playback::Reporter, status, stop, string_of, Config, State, TemporarySession, Value,
 };
@@ -208,7 +207,11 @@ fn validate(
         "remote" => config.remote_server.clone(),
         _ => return Err("Choose Local network or Tailscale.".into()),
     };
-    let target = address(&target)?;
+    let target = credential_address(&target)?;
+    if credential_address(&config.server)?.starts_with("https://") && target.starts_with("http://")
+    {
+        return Err("A saved HTTPS session cannot switch to HTTP. Sign in separately to a loopback address.".into());
+    }
     let trusted = trusted_id(config)?;
     current()?;
     if !same(&identity(&target)?, &trusted) {
@@ -255,12 +258,42 @@ pub(crate) fn address(raw: &str) -> Result<String, String> {
     }
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
+
+pub(crate) fn require_credential_transport(raw: &str) -> Result<(), String> {
+    let parsed = ureq::get(raw)
+        .request_url()
+        .map_err(|_| "Enter a valid Jellyfin server address.")?;
+    let url = parsed.as_url();
+    let loopback = url.host_str().is_some_and(|host| {
+        // URL hosts enclose IPv6 in brackets. Require an IP literal rather
+        // than trusting DNS to resolve a hostname to a loopback address.
+        host.trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+    });
+    if url.host_str().is_some() && (url.scheme() == "https" || (url.scheme() == "http" && loopback))
+    {
+        return Ok(());
+    }
+    Err("Use HTTPS for Jellyfin on another machine. HTTP is allowed only at a loopback IP such as 127.0.0.1 or [::1].".into())
+}
+
+pub(crate) fn credential_address(raw: &str) -> Result<String, String> {
+    let address = address(raw)?;
+    require_credential_transport(&address)?;
+    Ok(address)
+}
+
 pub(crate) fn get(url: &str, token: Option<&str>) -> Result<Value, String> {
     get_json(url, token, false)?
         .ok_or_else(|| "Your saved session is not accepted at this address.".into())
 }
 fn get_json(url: &str, token: Option<&str>, allow_expired: bool) -> Result<Option<Value>, String> {
     // Do not forward authentication across HTTP redirects.
+    if token.is_some() {
+        require_credential_transport(url)?;
+    }
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout(Duration::from_secs(5))
@@ -327,8 +360,8 @@ pub fn request(state: &mut State, params: &Value) -> Result<Value, String> {
                     "Edit the saved server from the server list to change its address.".into(),
                 );
             }
-            let local = address(&string_of(params, "local"))?;
-            let remote = address(&string_of(params, "remote"))?;
+            let local = credential_address(&string_of(params, "local"))?;
+            let remote = credential_address(&string_of(params, "remote"))?;
             state.switching.invalidate();
             let mut config = state.config.clone();
             config.server_id = trusted_id(&config)?;
@@ -424,5 +457,42 @@ mod tests {
         ] {
             assert!(address(bad).is_err())
         }
+    }
+
+    #[test]
+    fn credential_transport_requires_https_or_literal_loopback() {
+        for safe in [
+            "https://jellyfin.example.invalid/base",
+            "https://192.0.2.1:8920",
+            "http://127.0.0.1:8096",
+            "http://127.0.0.2:8096",
+            "http://[::1]:8096",
+        ] {
+            assert!(credential_address(safe).is_ok(), "{safe}");
+        }
+        for insecure in [
+            "http://192.0.2.1:8096",
+            "http://100.64.0.2:8096",
+            "http://localhost:8096",
+            "http://127.0.0.1.example.invalid:8096",
+            "http://[fe80::1]:8096",
+        ] {
+            assert!(credential_address(insecure).is_err(), "{insecure}");
+            let error = get(insecure, Some("synthetic-token")).unwrap_err();
+            assert!(error.starts_with("Use HTTPS"), "{error}");
+        }
+    }
+
+    #[test]
+    fn saved_https_session_cannot_switch_to_loopback_http() {
+        let config = Config {
+            server: "https://jellyfin.example.invalid".into(),
+            remote_server: "http://127.0.0.1:8096".into(),
+            ..Config::default()
+        };
+        let error = validate(&config, "synthetic-token", "remote", || Ok(()))
+            .err()
+            .unwrap();
+        assert!(error.contains("saved HTTPS session cannot switch"));
     }
 }

@@ -224,6 +224,7 @@ pub fn begin(state: &State, params: &Value, id: Value) -> Result<(), String> {
         .into_iter()
         .find(|e| e.id == string_of(params, "id"))
         .ok_or("This saved server no longer exists.")?;
+    crate::servers::require_credential_transport(&entry.config.server)?;
     let token = if entry.config.user_id.is_empty() {
         None
     } else {
@@ -250,7 +251,7 @@ pub fn request(state: &mut State, params: &Value) -> Result<Value, String> {
             if entries.len() >= 5 {
                 return Err("You can save up to five servers.".into());
             }
-            let url = crate::servers::address(&string_of(params, "url"))?;
+            let url = crate::servers::credential_address(&string_of(params, "url"))?;
             if entries.iter().any(|e| e.config.server == url) {
                 return Err("This server address is already saved.".into());
             }
@@ -289,6 +290,9 @@ pub fn request(state: &mut State, params: &Value) -> Result<Value, String> {
                 return Err("This server address is already saved.".into());
             }
             let changed = url != previous.config.server;
+            if changed {
+                crate::servers::require_credential_transport(&url)?;
+            }
             let active = previous.config.server == state.saved_config().server;
             if changed && active && state.playing.is_some() {
                 return Err("Stop playback before changing the active server address.".into());
