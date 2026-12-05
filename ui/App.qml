@@ -244,7 +244,7 @@ Item {
 
       Keys.onPressed: event => {
         if (event.key === Qt.Key_Question && root.configured && !root.service.actionMode && !root.loginFailed) {
-          shortcutHelp.open()
+          if (!event.isAutoRepeat) shortcutHelp.open()
           event.accepted = true
         }
       }
@@ -557,34 +557,9 @@ Item {
 
       ItemActions { id: itemActions; anchors.fill: parent; service: root.service }
 
-      Controls.Dialog {
+      ShortcutHelp {
         id: shortcutHelp
-        objectName: "finarchyShortcutHelp"
         parent: Controls.Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(Style.space(440), content.width - Style.space(24))
-        modal: true
-        title: qsTr("Keyboard shortcuts")
-        standardButtons: Controls.Dialog.Close
-        contentItem: Column {
-          spacing: Style.space(8)
-          Repeater {
-            model: [
-              qsTr("? — Show this help"),
-              qsTr("Tab / Shift+Tab — Move between controls"),
-              qsTr("Enter — Submit a search"),
-              qsTr("Space — Play or pause the video"),
-              qsTr("← / → — Seek backward or forward"),
-              qsTr("S — Skip an intro or recap when offered"),
-              qsTr("Esc — Leave fullscreen or go back")
-            ]
-            DetailText {
-              required property string modelData
-              width: parent.width
-              text: modelData
-            }
-          }
-        }
       }
 
       Controls.Dialog {

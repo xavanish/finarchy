@@ -133,6 +133,12 @@ Intentional pause and initial paused-picture preparation are not treated as stal
 When Jellyfin provides a valid intro or recap marker, the player offers **Skip intro**
 or **Skip recap** (also **S**). Skipping is manual and preserves pause state.
 
+While watching a TV episode, use **Previous episode** or **Next episode** in the
+player controls to move through Jellyfin’s episode order. A button is unavailable
+when there is no episode in that direction. Finarchy saves the current position
+before switching and keeps your fullscreen, quality, volume, and mute settings.
+The controls don’t appear for standalone movies.
+
 **Next Up** appears as a compact bottom-right card when Jellyfin's credits marker
 starts, or **five seconds before the episode ends** if no marker is available.
 It prefetches the next accessible episode without replacing or stopping Player.

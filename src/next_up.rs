@@ -179,3 +179,52 @@ pub fn next(state: &State, params: &Value) -> Result<Value, String> {
     }
     Ok(json!({"next":present_item(state,next)}))
 }
+
+/// Jellyfin returns the previous item, the current item, and the next item in
+/// series order (including across seasons). Resolve both with one optional read.
+pub fn neighbors(state: &State, params: &Value) -> Result<Value, String> {
+    let active = state
+        .playing
+        .as_ref()
+        .filter(|active| params["playSessionId"].as_str() == Some(&active.play_session_id))
+        .ok_or("Playback session has changed.")?;
+    let series = active
+        .series_id
+        .as_deref()
+        .ok_or("Episode navigation requires a TV episode.")?;
+    let id = &active.item_id;
+    let result = servers::get(
+        &format!(
+            "{}/Shows/{series}/Episodes?userId={}&adjacentTo={id}&limit=3&isMissing=false&enableUserData=true",
+            state.config.server, state.config.user_id
+        ),
+        state.token.as_deref(),
+    )?;
+    let rows = result["Items"]
+        .as_array()
+        .filter(|rows| rows.len() <= 3)
+        .ok_or("Invalid adjacent episode response.")?;
+    if rows.is_empty() {
+        return Ok(json!({"previous": null, "next": null}));
+    }
+    if rows.iter().enumerate().any(|(index, item)| {
+        !series_episode(item, series)
+            || rows[..index]
+                .iter()
+                .any(|prior| servers::same(&string_of(prior, "Id"), &string_of(item, "Id")))
+    }) {
+        return Err("Jellyfin returned invalid adjacent episodes.".into());
+    }
+    let index = rows
+        .iter()
+        .position(|item| servers::same(&string_of(item, "Id"), id))
+        .ok_or("Jellyfin could not locate the current episode in sequence.")?;
+    if index > 1 || rows.len() - index > 2 {
+        return Err("Jellyfin did not return an adjacent episode on each side.".into());
+    }
+    let previous = index
+        .checked_sub(1)
+        .map(|index| present_item(state, &rows[index]));
+    let next = rows.get(index + 1).map(|item| present_item(state, item));
+    Ok(json!({"previous": previous, "next": next}))
+}

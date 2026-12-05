@@ -1322,6 +1322,8 @@ Item {
   }
 
   property var playbackMarkers: []
+  property var episodeNeighbors: null
+  property string episodeNavigationError: ""
 
   function play(item, fromStart, options) {
     if (!item) return
@@ -1337,7 +1339,8 @@ Item {
     var quality=options&&options.quality || root.playbackQuality
     var params={itemId:item.id,title:item.title,fromStart:fromStart===true,quality:quality,confirmed:quality!=="direct"}
     if(options && options.subtitleIndex!==undefined)params.subtitleIndex=options.subtitleIndex
-    else if(root.detail && root.detail.id===item.id)params.subtitleIndex=root.selectedSubtitle
+    else if(root.detail && root.detail.id===item.id && !(options && options.expectedSeriesId))params.subtitleIndex=root.selectedSubtitle
+    if(options && options.expectedSeriesId)params.expectedSeriesId=options.expectedSeriesId
     if(options){if(options.audioIndex!==undefined)params.audioIndex=options.audioIndex;if(options.startPaused!==undefined)params.startPaused=options.startPaused;if(options.startVolume!==undefined)params.startVolume=options.startVolume}
     call("play", params, function (result, error) {
       if (generation !== root._playGeneration || navigation!==root._nextUpGeneration || server!==root.server || user!==root.userId) return
@@ -1345,6 +1348,8 @@ Item {
       if(options && options.startMuted!==undefined)result.startMuted=options.startMuted===true
       root._playbackSample = null
       root.playbackMarkers = []
+      root.episodeNeighbors = null
+      root.episodeNavigationError = ""
       root.playing = result
       root.transitioningNext=false
       if (result.durationMs > 0) {
@@ -1354,6 +1359,31 @@ Item {
             root.playbackMarkers = markers.markers || []
         })
       }
+      if (result.type === "Episode" && result.seriesId) {
+        call("episodeNeighbors", {playSessionId: result.playSessionId}, function(neighbors, neighborError) {
+          if (!root.playing || root.playing.playSessionId !== result.playSessionId
+              || root.server !== server || root.userId !== user) return
+          if (neighborError) root.episodeNavigationError = qsTr("Could not load neighboring episodes.")
+          else root.episodeNeighbors = neighbors
+        })
+      }
+    })
+  }
+
+  function playNeighbor(direction, sample) {
+    var session = root.playing
+    if (!session || !sample || sample.playSessionId !== session.playSessionId || !session.seriesId
+        || !root.windowOpen || !root.configured || root.transitioningNext || root.playbackSyncPending
+        || root.playbackSyncError || root.playbackRecoveryCount > 0) return
+    var item = root.episodeNeighbors && root.episodeNeighbors[direction]
+    if (!item) return
+    root.transitionMessage = direction === "previous" ? qsTr("Opening the previous episode…") : qsTr("Opening the next episode…")
+    root.play(item, false, {
+      expectedSeriesId: session.seriesId,
+      keepFullscreen: true,
+      quality: session.quality || "direct",
+      startVolume: typeof sample.restoreVolume === "number" ? sample.restoreVolume : sample.volume,
+      startMuted: sample.userMuted === true
     })
   }
 
@@ -1502,6 +1532,8 @@ Item {
     if(endedItem&&((endedItem.reportProgress!==false&&root._playbackSample)||endedItem.playMethod==="Transcode")){root._awaitingStopId=args.playSessionId;root.playbackSyncPending=true}
     root.playing = null
     root._playbackSample = null
+    root.episodeNeighbors = null
+    root.episodeNavigationError = ""
     if(ended && !dismissed)root.prepareNextUp(endedItem,nextUpSample)
     var server=root.server,user=root.userId
     call("stop", args, function(result,error) {if(root.server!==server||root.userId!==user)return;if(error)root.playbackSyncError=error;else root.loadNextUp()})
