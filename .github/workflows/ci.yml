@@ -87,7 +87,8 @@ jobs:
           mkdir "$package"
           install -m755 "target/release/finarchy" "$package/$file"
           cd "$package"
-          sha256sum "$file" > SHA256SUMS
+          # Publish the executable digest in the live job log as well as the artifact.
+          sha256sum "$file" | tee SHA256SUMS
           {
             printf '### Finarchy Linux x86-64 candidate\n\n'
             printf 'Source commit: `%s`\n\n' "$GITHUB_SHA"
