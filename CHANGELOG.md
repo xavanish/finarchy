@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.8 — Marketplace candidate
+
+- Bundle the verified Linux x86‑64 helper for one-step installation through Omarchy’s **Add Plugin** flow.
+- Add **Previous episode** and **Next episode** to the player. They follow Jellyfin’s order across seasons and save the current playback position before switching.
+- Reorganize keyboard shortcuts into Navigation and Playback with keycaps and the active Omarchy popup palette. Open or close with `?`, or dismiss with `Esc` or `Enter`.
+
 ## 0.2.7 — Public source preview
 
 - Personalized Home rows, one-click Resume, recommendations, favorites, and Next Up.

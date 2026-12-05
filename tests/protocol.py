@@ -655,6 +655,39 @@ class ProtocolTest(unittest.TestCase):
         for rows in [[episode,self.movie],[self.movie,{**episode,"SeriesId":"eee"}],[self.movie,episode,episode]]:
             self.episode_sequence=rows;self.assertIn("error",self.call("nextup",{"itemId":"abc"}))
         self.policy["EnableMediaPlayback"]=False;self.assertIn("error",self.call("nextup",{"itemId":"abc"}))
+    def test_episode_neighbors_follow_the_active_episode_across_seasons(self):
+        self.movie.update(Type="Episode", SeriesId="ddd", ParentIndexNumber=1, IndexNumber=12)
+        previous = {**self.movie, "Id": "bbb", "IndexNumber": 11}
+        following = {**self.movie, "Id": "ccc", "ParentIndexNumber": 2, "IndexNumber": 1}
+        self.episode_sequence = [previous, self.movie, following]
+        current = self.call("play", {"itemId": "abc"})["result"]
+        params = {"playSessionId": current["playSessionId"]}
+        result = self.call("episodeNeighbors", params)["result"]
+        self.assertEqual(result["previous"]["episodeCode"], "S01E11")
+        self.assertEqual(result["next"]["episodeCode"], "S02E01")
+        query = next(path for path in self.requests if "adjacentTo=" in path)
+        self.assertEqual(urlsplit(query).path, "/Shows/ddd/Episodes")
+        self.assertEqual(parse_qs(urlsplit(query).query), {
+            "userId": ["abcdef"], "adjacentTo": ["abc"], "limit": ["3"],
+            "isMissing": ["false"], "enableUserData": ["true"],
+        })
+        for rows, missing in [([self.movie, following], "previous"), ([previous, self.movie], "next")]:
+            self.episode_sequence = rows
+            self.assertIsNone(self.call("episodeNeighbors", params)["result"][missing])
+        for rows in ([self.movie, self.movie], [previous, following],
+                     [self.movie, {**following, "SeriesId": "eee"}],
+                     [self.movie, {**following, "IsVirtualItem": True}]):
+            self.episode_sequence = rows
+            self.assertIn("error", self.call("episodeNeighbors", params))
+        self.assertIn("error", self.call("episodeNeighbors", {"playSessionId": "stale"}))
+        self.assertIn("error", self.call("play", {"itemId": "abc", "expectedSeriesId": "eee"}))
+        self.call("stop")
+        self.assertIn("error", self.call("episodeNeighbors", params))
+        self.movie["Type"] = "Movie"
+        movie = self.call("play", {"itemId": "abc"})["result"]
+        self.assertIn("error", self.call("episodeNeighbors", {"playSessionId": movie["playSessionId"]}))
+        self.assertEqual(self.session_reports, [])
+
     def test_audio_track_labels_mapping_and_session_reports(self):
         streams=self.movie["MediaSources"][0]["MediaStreams"]
         streams.extend([{"Type":"Audio","Index":4,"Codec":"aac","Language":"eng","Channels":6},{"Type":"Audio","Index":7,"IsExternal":True},{"Type":"Audio","Index":9,"DisplayTitle":"<b>Greek</b>","Language":"ell","Codec":"aac","Channels":2}])

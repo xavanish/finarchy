@@ -41,14 +41,14 @@ fi
 # Optional source override permits a negative-control run against an old snapshot.
 ln -sfn "${FINARCHY_TEST_UI_ROOT:-$ROOT/ui}" "$WORK/ui"
 SCENARIO="${FINARCHY_TEST_SCENARIO:-ui}"
-case "$SCENARIO" in ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
+case "$SCENARIO" in ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization|episode-navigation) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
 cp "$ROOT/tests/$SCENARIO.qml" "$WORK/shell.qml"
 if [[ "$SCENARIO" == branding ]]; then printf 'not an image' > "$WORK/retry-logo.png"; fi
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=blue:s=640x360:r=24 \
   -f lavfi -i anullsrc=r=44100:cl=mono -f lavfi -i anullsrc=r=44100:cl=stereo \
   -map 0:v -map 1:a -map 2:a -metadata:s:a:0 language=eng -metadata:s:a:1 language=ell \
   -t 6 -c:v libx264 -pix_fmt yuv420p -c:a aac "$WORK/sample.mp4"
-if [[ "$SCENARIO" == ui ]]; then
+if [[ "$SCENARIO" == ui || "$SCENARIO" == episode-navigation ]]; then
   # A longer synthetic clip lets both +/-15s buttons and actual arrow keys seek
   # without hitting EndOfMedia or substituting a mocked seek implementation.
   ffmpeg -hide_banner -loglevel error -y -stream_loop -1 -i "$WORK/sample.mp4" -t 40 -map 0 -c copy "$WORK/transport.mp4"

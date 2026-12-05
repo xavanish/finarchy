@@ -7,17 +7,12 @@ when present; otherwise it runs the bundled copy. It makes no download itself.
 
 ## Build provenance
 
-- [Public build run 47528874590](https://github.com/xavanish/finarchy/actions/runs/47528874590)
-- [Source commit `40bb791c26f457d9547b6ac5e4645eac937e1bb5`](https://github.com/xavanish/finarchy/tree/40bb791c26f457d9547b6ac5e4645eac937e1bb5)
+- [Public build run 47532950525](https://github.com/xavanish/finarchy/actions/runs/47532950525)
+- [Source commit `753aad40ec7754a1f0d1ac21b391937af7573351`](https://github.com/xavanish/finarchy/tree/753aad40ec7754a1f0d1ac21b391937af7573351)
 - Build: Ubuntu 24.04 x86‑64, Rust 1.100.1, `cargo build --release --locked`
-- [GitHub Actions artifact 15935969512](https://github.com/xavanish/finarchy/actions/runs/47528874590/artifacts/15935969512).
-  Archive SHA‑256: `4344b182f38444f106a301bbf69b54504d88ba1172b7822f1327456de2f7e518`
-- Executable SHA‑256: `51c2d9171ef44f322e745db00a7add395119e38a77f1ce72208f9bb2f1f9bd0f`
-
-The public build produced the same bytes as the executable tested with the
-unmodified **Add Plugin** command on a clean Omarchy 4.5 VM. That test verified
-first-attempt enablement and opening the Jellyfin sign-in screen from the bar,
-without Cargo or a separate setup step.
+- [GitHub Actions artifact 15938356529](https://github.com/xavanish/finarchy/actions/runs/47532950525/artifacts/15938356529)
+- Archive SHA‑256: `ad81049fcd20bc2ef36bd6a086df49607fba446247b0c6a456c8c5a490db853d`
+- Executable SHA‑256: `01974fef01945a550d9e3792e6e33800053d586cca228f6649f36672c55c5dbe`
 
 From the repository root, verify the bundled copy with:
 

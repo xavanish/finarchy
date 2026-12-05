@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.xavanish.finarchy",
   "name": "Finarchy",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "author": "Avanish",
   "license": "MIT",
   "description": "Experimental native Jellyfin client for Omarchy: library browsing, in-window playback, five saved servers, personal settings and guarded administration.",

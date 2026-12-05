@@ -57,6 +57,7 @@ Rectangle {
   }
 
   readonly property var session: service.playing
+  readonly property bool episodicPlayback: !!session && session.type === "Episode" && !!session.seriesId
   readonly property var preferences: service.clientSettings || ({})
   property bool userMuted: !!session && session.startMuted === true
   function configuredVolume() {
@@ -579,6 +580,25 @@ Rectangle {
         Keys.onPressed:event=>{root.revealControls();event.accepted=false}
         onClicked:{root.seek(media.position+root.seekForwardMs);root.forceActiveFocus()}
       }
+      Repeater {
+        model: root.episodicPlayback ? [
+          {direction: "previous", label: qsTr("Previous episode"), name: "finarchyPreviousEpisode"},
+          {direction: "next", label: qsTr("Next episode"), name: "finarchyNextEpisode"}
+        ] : []
+        Button {
+          required property var modelData
+          readonly property var targetEpisode: root.service.episodeNeighbors
+            ? root.service.episodeNeighbors[modelData.direction] : null
+          objectName: modelData.name
+          text: modelData.label
+          tooltipText: targetEpisode ? targetEpisode.title || targetEpisode.name || text : text
+          bordered: true
+          enabled: !!targetEpisode && !root.service.transitioningNext && !root.service.playbackSyncPending
+            && !root.service.playbackSyncError && root.service.playbackRecoveryCount === 0
+          Keys.onPressed: event => { root.revealControls(); event.accepted = false }
+          onClicked: root.service.playNeighbor(modelData.direction, root.sample())
+        }
+      }
       Text {
         objectName:"finarchyPlaybackTime"
         text: {
@@ -660,6 +680,12 @@ Rectangle {
         selectedTrack: root.selectedSubtitle
         onChosen: trackIndex => { root.selectSubtitle(trackIndex); root.forceActiveFocus() }
       }
+    }
+    DetailText {
+      width: parent.width
+      visible: root.episodicPlayback && !!root.service.episodeNavigationError
+      text: root.service.episodeNavigationError || ""
+      color: "white"
     }
     DetailText {
       width: parent.width

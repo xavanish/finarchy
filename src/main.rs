@@ -412,6 +412,7 @@ struct Playing {
     subtitles: Vec<Value>,
     play_session_id: String,
     runtime_ticks: u64,
+    series_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -924,6 +925,15 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
     {
         return Err("This item is not an accessible playable video.".into());
     }
+    if let Some(expected) = params.get("expectedSeriesId") {
+        let expected = expected
+            .as_str()
+            .filter(|id| media::valid_id(id))
+            .ok_or("Invalid TV-show identity.")?;
+        if !next_up::series_episode(&item, expected) {
+            return Err("The selected episode no longer belongs to this TV show.".into());
+        }
+    }
     let sources = item.get("MediaSources").and_then(Value::as_array);
     let source = sources.and_then(|sources| sources.first()).unwrap_or(&item);
     let media_source_id = string_of(source, "Id");
@@ -1015,6 +1025,9 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
         subtitles: subtitles.clone(),
         play_session_id: play_session_id.clone(),
         runtime_ticks: runtime,
+        series_id: (item["Type"] == "Episode")
+            .then(|| string_of(&item, "SeriesId"))
+            .filter(|id| media::valid_id(id)),
     });
     Ok(json!({
         "playing": true, "itemId": item_id, "title": title,
@@ -1179,6 +1192,7 @@ fn main() {
             "details",
             "subtitle",
             "playbackSegments",
+            "episodeNeighbors",
             "nextup",
             "account",
             "dashboard",
@@ -1219,6 +1233,7 @@ fn main() {
                     "details" => details(&view, &params),
                     "subtitle" => subtitle(&view, &params),
                     "playbackSegments" => playback_segments(&view, &params),
+                    "episodeNeighbors" => next_up::neighbors(&view, &params),
                     "nextup" => next_up::next(&view, &params),
                     "account" => account::account(&view),
                     "dashboard" => dashboard::overview(&view, &params),

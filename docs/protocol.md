@@ -9,7 +9,7 @@ One JSON object per line, both ways.
 ```
 
 Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
-`play`, `subtitle`, `stop`, `userData`, `itemAction`, `account`, `dashboard`, `users`, `libraries`, `plugins`, `tasks`, `profile`, `connections`, `search`, `inbox`, `server`, `branding`, `nextup`, `playback`.
+`play`, `subtitle`, `stop`, `userData`, `itemAction`, `account`, `dashboard`, `users`, `libraries`, `plugins`, `tasks`, `profile`, `connections`, `search`, `inbox`, `server`, `branding`, `nextup`, `playback`, `episodeNeighbors`.
 
 - `connections`: `get`, confirmed `add`/`edit`/`remove`, and cancellable asynchronous
   `select` → `commit`/`cancel`; connection IDs are opaque, never credentials.
@@ -104,10 +104,14 @@ Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
 - `details`: `itemId` to fetch metadata, stream descriptions, and child items.
 - `play`: `itemId`, optional `title`, `fromStart`, `subtitleIndex`, `audioIndex`,
   `quality`, `startPaused`, `startVolume`; non-direct quality requires `confirmed`.
+  `expectedSeriesId` rechecks that a target selected by episode navigation still
+  belongs to the same show before starting playback.
   Resume position is freshly read from Jellyfin. Series/season IDs are resolved to
   a playable episode. Returns native playback data/stream URL; never launches mpv.
 - `nextup`: read-only `itemId` for the current episode; returns the next accessible
   same-series episode or null. It never starts playback.
+- `episodeNeighbors`: read-only `playSessionId` for the active episode. Returns
+  `previous` and `next` in Jellyfin’s series order, or null at either boundary.
 - `playback`: session-scoped player progress events and local recovery actions.
   See `src/playback.rs` and `src/main.rs::playback_update` for the authoritative
   payload allowlist. Do not replay recovered progress without explicit approval.
