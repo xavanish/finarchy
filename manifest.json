@@ -5,7 +5,7 @@
   "version": "0.2.8",
   "author": "Avanish",
   "license": "MIT",
-  "description": "Native Jellyfin client for Omarchy: browse libraries, watch in the same window, and save up to five server connections.",
+  "description": "Native Jellyfin client that follows your Omarchy theme. Browse libraries, watch in the same window, and save up to five server connections.",
   "kinds": [
     "service",
     "bar-widget",

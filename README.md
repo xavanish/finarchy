@@ -1,6 +1,6 @@
 # Finarchy
 
-**Your Jellyfin library, right from the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your Omarchy theme.
+**A native Jellyfin client for the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your active Omarchy theme.
 
 **v0.2.8 · Work in progress** · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
