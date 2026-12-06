@@ -8,7 +8,7 @@ pub fn season_first(state: &State, season: &Value) -> Result<String, String> {
     if season["Type"] != "Season" || !media::valid_id(&id) || !media::valid_id(&series) {
         return Err("This season could not be verified.".into());
     }
-    let response=servers::get(&format!("{}/Shows/{series}/Episodes?userId={}&seasonId={id}&sortBy=IndexNumber&sortOrder=Ascending&startIndex=0&limit=1&isMissing=false&enableUserData=true",state.config.server,state.config.user_id),state.token.as_deref())?;
+    let response=servers::get(&format!("{}/Shows/{series}/Episodes?userId={}&seasonId={id}&sortBy=IndexNumber&sortOrder=Ascending&startIndex=0&limit=1&isMissing=false&enableUserData=true",state.config.server,state.config.user_id),state)?;
     let rows = response["Items"]
         .as_array()
         .filter(|r| r.len() <= 1)
@@ -41,7 +41,7 @@ pub fn series_continue(state: &State, series: &str) -> Result<Option<String>, St
     let base=format!("{}/Users/{}/Items?ParentId={series}&Recursive=true&IncludeItemTypes=Episode&Limit=1&StartIndex=0&IsMissing=false&EnableUserData=true",state.config.server,state.config.user_id);
     let queries=[format!("{base}&Filters=IsResumable&SortBy=DatePlayed&SortOrder=Descending"),format!("{}/Shows/NextUp?userId={}&seriesId={series}&limit=1&enableResumable=true&enableRewatching=false&enableUserData=true",state.config.server,state.config.user_id),format!("{base}&IsPlayed=false&SortBy=ParentIndexNumber,IndexNumber&SortOrder=Ascending")];
     for (stage, url) in queries.iter().enumerate() {
-        let response = servers::get(url, state.token.as_deref())?;
+        let response = servers::get(url, state)?;
         let rows = response["Items"]
             .as_array()
             .filter(|r| r.len() <= 1)
@@ -69,7 +69,7 @@ pub fn series_first(state: &State, series: &str) -> Result<String, String> {
     if !media::valid_id(series) {
         return Err("Invalid TV show.".into());
     }
-    let response=servers::get(&format!("{}/Users/{}/Items?ParentId={series}&Recursive=true&IncludeItemTypes=Episode&Limit=1&StartIndex=0&IsMissing=false&SortBy=ParentIndexNumber,IndexNumber&SortOrder=Ascending&EnableUserData=true",state.config.server,state.config.user_id),state.token.as_deref())?;
+    let response=servers::get(&format!("{}/Users/{}/Items?ParentId={series}&Recursive=true&IncludeItemTypes=Episode&Limit=1&StartIndex=0&IsMissing=false&SortBy=ParentIndexNumber,IndexNumber&SortOrder=Ascending&EnableUserData=true",state.config.server,state.config.user_id),state)?;
     let rows = response["Items"]
         .as_array()
         .filter(|r| r.len() <= 1)
@@ -102,7 +102,7 @@ pub fn home_items(state: &State, limit: u64) -> Result<Vec<Value>, String> {
         "{}/Shows/NextUp?userId={}&startIndex=0&limit={limit}&enableResumable=false&enableRewatching=false&enableUserData=true&enableImages=true&Fields={fields}&ImageTypeLimit=1&EnableImageTypes=Primary,Thumb,Backdrop",
         state.config.server, state.config.user_id
     );
-    let response = servers::get(&url, state.token.as_deref())?;
+    let response = servers::get(&url, state)?;
     let rows = response["Items"]
         .as_array()
         .filter(|rows| rows.len() <= limit as usize)
@@ -148,7 +148,7 @@ pub fn next(state: &State, params: &Value) -> Result<Value, String> {
     {
         return Err("Next Up requires an accessible episode.".into());
     }
-    let result=servers::get(&format!("{}/Shows/{series}/Episodes?userId={}&startItemId={id}&limit=2&isMissing=false&enableUserData=true",state.config.server,state.config.user_id),state.token.as_deref())?;
+    let result=servers::get(&format!("{}/Shows/{series}/Episodes?userId={}&startItemId={id}&limit=2&isMissing=false&enableUserData=true",state.config.server,state.config.user_id),state)?;
     let rows = result["Items"]
         .as_array()
         .ok_or("Invalid next-episode response.")?;
@@ -198,7 +198,7 @@ pub fn neighbors(state: &State, params: &Value) -> Result<Value, String> {
             "{}/Shows/{series}/Episodes?userId={}&adjacentTo={id}&limit=3&isMissing=false&enableUserData=true",
             state.config.server, state.config.user_id
         ),
-        state.token.as_deref(),
+        state,
     )?;
     let rows = result["Items"]
         .as_array()

@@ -3,10 +3,7 @@ use crate::{client_settings, json, media, present_item, servers, State, Value};
 use std::collections::HashSet;
 
 fn items(state: &State, suffix: &str) -> Result<Vec<Value>, String> {
-    let response = servers::get(
-        &format!("{}{suffix}", state.config.server),
-        state.token.as_deref(),
-    )?;
+    let response = servers::get(&format!("{}{suffix}", state.config.server), state)?;
     response["Items"]
         .as_array()
         .map(|rows| rows.iter().take(48).cloned().collect())

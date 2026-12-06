@@ -21,25 +21,15 @@
 
 You’ll need an **Omarchy desktop** and access to a **Jellyfin server**. Finarchy has been tested on Omarchy 4.5 with Qt 6.12 and Jellyfin 12.4.
 
-### Add Plugin (Linux x86‑64)
-
-In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.git`, or run:
-
-```sh
-omarchy plugin add https://github.com/xavanish/finarchy.git --enable
-```
-
-The [Jellyfin helper](prebuilt/README.md) is bundled, so no Rust build or separate download is needed. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
-
 ### Build from source
 
-For development or systems that can’t use the Linux x86‑64 bundle, see the [source setup instructions](CONTRIBUTING.md).
+This branch is the source snapshot used to build the local HTTP test helper. See the [source setup instructions](CONTRIBUTING.md).
 
 ## Open Finarchy
 
 Click the **Finarchy** icon in the Omarchy bar. Enter the same **server address** you use to open Jellyfin in your browser, then enter your Jellyfin username and password.
 
-Use **HTTPS** for Jellyfin on another machine, including on a home network. HTTP is accepted only at a loopback IP such as `127.0.0.1` or `[::1]`. If you already saved a network HTTP address, edit it under **Server → Manage servers** and sign in again using HTTPS.
+Use **HTTPS** whenever your server offers it. Built-in loopback HTTP (`127.0.0.1` or `[::1]`) is for Jellyfin running on the same machine. For an HTTP-only server on a private network, open **Server → Manage servers**, add or edit the server by IP address, and check **Allow HTTP for this address** before signing in. HTTP does not protect your password or session on the network.
 
 | Shortcut | What it does |
 | --- | --- |
