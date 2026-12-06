@@ -44,7 +44,7 @@ Controls.Menu {
     contentItem:DetailText{text:qsTr("Manage servers…")}
     onTriggered:root.configure()
   }
-  Controls.Dialog {
+  ServerDialog {
     id:editor
     objectName:"finarchyServerSettings"
     parent:Controls.Overlay.overlay;anchors.centerIn:parent
@@ -59,8 +59,8 @@ Controls.Menu {
       id:editorContent
       width:editor.availableWidth
       spacing:Style.space(12)
-      DetailText{text:qsTr("Your Jellyfin servers (%1/5)").arg(root.entries.length);font.pixelSize:Style.space(20)}
-      DetailText{width:parent.width;text:qsTr("Each server remembers its own login. Removing an entry forgets only this device's connection and login, not anything on Jellyfin.");color:Commons.Color.muted}
+      DetailText{text:qsTr("Your Jellyfin servers (%1/5)").arg(root.entries.length);font.pixelSize:Style.space(20);color:editor.textColor}
+      DetailText{width:parent.width;text:qsTr("Each server remembers its own login. Removing an entry forgets only this device's connection and login, not anything on Jellyfin.");color:editor.mutedColor}
       Repeater {
         model:root.entries
         delegate:Row {
@@ -68,8 +68,8 @@ Controls.Menu {
           width:parent.width;spacing:Style.space(8)
           Column {
             width:parent.width-removeButton.width-editButton.width-2*parent.spacing
-            DetailText{width:parent.width;text:modelData.name+(modelData.active?qsTr(" · current"):"");elide:Text.ElideRight;wrapMode:Text.NoWrap}
-            DetailText{width:parent.width;text:modelData.url;color:Commons.Color.muted;elide:Text.ElideMiddle;wrapMode:Text.NoWrap}
+            DetailText{width:parent.width;text:modelData.name+(modelData.active?qsTr(" · current"):"");color:editor.textColor;elide:Text.ElideRight;wrapMode:Text.NoWrap}
+            DetailText{width:parent.width;text:modelData.url;color:editor.mutedColor;elide:Text.ElideMiddle;wrapMode:Text.NoWrap}
           }
           Controls.Button {
             id:editButton;objectName:"finarchyEditServer_"+modelData.id;text:qsTr("Edit");enabled:!root.service.serverBusy
@@ -81,16 +81,19 @@ Controls.Menu {
           }
         }
       }
-      DetailText{visible:root.entries.length>=5;text:qsTr("Five servers saved. Remove an entry to add another.")}
-      Ui.TextField{id:nameInput;objectName:"finarchyConnectionName";width:parent.width;placeholderText:qsTr("Server name");maximumLength:64;selectByMouse:true;enabled:root.entries.length<5&&!root.service.serverBusy}
-      Ui.TextField{id:urlInput;objectName:"finarchyConnectionUrl";width:parent.width;placeholderText:"https://jellyfin.example.com";maximumLength:2048;selectByMouse:true;enabled:root.entries.length<5&&!root.service.serverBusy;onTextChanged:addHttp.checked=false}
+      DetailText{visible:root.entries.length>=5;text:qsTr("Five servers saved. Remove an entry to add another.");color:editor.mutedColor}
+      Ui.TextField{id:nameInput;objectName:"finarchyConnectionName";width:parent.width;foreground:editor.textColor;placeholderTextColor:editor.mutedColor;placeholderText:qsTr("Server name");maximumLength:64;selectByMouse:true;enabled:root.entries.length<5&&!root.service.serverBusy}
+      Ui.TextField{id:urlInput;objectName:"finarchyConnectionUrl";width:parent.width;foreground:editor.textColor;placeholderTextColor:editor.mutedColor;placeholderText:"https://jellyfin.example.com";maximumLength:2048;selectByMouse:true;enabled:root.entries.length<5&&!root.service.serverBusy;onTextChanged:addHttp.checked=false}
       LocalHttpConsent {
         id: addHttp
         width: parent.width
         address: urlInput.text
         enabled: urlInput.enabled
+        textColor: editor.textColor
+        mutedColor: editor.mutedColor
+        warningColor: editor.warningColor
       }
-      DetailText{width:parent.width;visible:!!(root.service.serverError || root.service.connectionError);text:root.service.serverError || root.service.connectionError || "";color:Commons.Color.urgent}
+      DetailText{width:parent.width;visible:!!(root.service.serverError || root.service.connectionError);text:root.service.serverError || root.service.connectionError || "";color:editor.warningColor}
       Flow {
         width:parent.width;spacing:Style.space(8)
         Controls.Button {
@@ -103,24 +106,27 @@ Controls.Menu {
       }
     }
   }
-  Controls.Dialog {
+  ServerDialog {
     id:editEntry;objectName:"finarchyEditServerDialog"
     parent:Controls.Overlay.overlay;anchors.centerIn:parent
     width:Math.min(Style.space(560),parent?parent.width-Style.space(24):Style.space(560));modal:true
     closePolicy:root.service.serverBusy?Controls.Popup.NoAutoClose:Controls.Popup.CloseOnEscape
     contentItem:Column {
       spacing:Style.space(12)
-      DetailText{text:qsTr("Edit server");font.pixelSize:Style.space(20)}
-      DetailText{width:parent.width;text:qsTr("Changing the address or HTTP permission clears this entry’s saved login. Renaming alone keeps it.")}
-      Ui.TextField{id:editName;objectName:"finarchyEditServerName";width:parent.width;maximumLength:64;placeholderText:qsTr("Server name");enabled:!root.service.serverBusy}
-      Ui.TextField{id:editUrl;objectName:"finarchyEditServerUrl";width:parent.width;maximumLength:2048;placeholderText:qsTr("Server address");enabled:!root.service.serverBusy;onTextChanged:editHttp.checked=false}
+      DetailText{text:qsTr("Edit server");font.pixelSize:Style.space(20);color:editEntry.textColor}
+      DetailText{width:parent.width;text:qsTr("Changing the address or HTTP permission clears this entry’s saved login. Renaming alone keeps it.");color:editEntry.textColor}
+      Ui.TextField{id:editName;objectName:"finarchyEditServerName";width:parent.width;foreground:editEntry.textColor;placeholderTextColor:editEntry.mutedColor;maximumLength:64;placeholderText:qsTr("Server name");enabled:!root.service.serverBusy}
+      Ui.TextField{id:editUrl;objectName:"finarchyEditServerUrl";width:parent.width;foreground:editEntry.textColor;placeholderTextColor:editEntry.mutedColor;maximumLength:2048;placeholderText:qsTr("Server address");enabled:!root.service.serverBusy;onTextChanged:editHttp.checked=false}
       LocalHttpConsent {
         id: editHttp
         width: parent.width
         address: editUrl.text
         enabled: editUrl.enabled
+        textColor: editEntry.textColor
+        mutedColor: editEntry.mutedColor
+        warningColor: editEntry.warningColor
       }
-      DetailText{width:parent.width;visible:root.service.serverError!=="";text:root.service.serverError;color:Commons.Color.urgent}
+      DetailText{width:parent.width;visible:root.service.serverError!=="";text:root.service.serverError;color:editEntry.warningColor}
       Flow {
         width:parent.width;spacing:Style.space(8)
         Controls.Button {
@@ -132,13 +138,13 @@ Controls.Menu {
       }
     }
   }
-  Controls.Dialog {
+  ServerDialog {
     id:confirmRemoval;objectName:"finarchyRemoveServerConfirmation"
     parent:Controls.Overlay.overlay;anchors.centerIn:parent
     width:Math.min(Style.space(460),parent?parent.width-Style.space(24):Style.space(460));modal:true
     title:qsTr("Remove saved server?")
     standardButtons:Controls.Dialog.Yes|Controls.Dialog.No
-    contentItem:Column{DetailText{width:confirmRemoval.availableWidth;text:qsTr("Forget %1 and its saved login on this device? Nothing on the Jellyfin server will be deleted.").arg(root.removal?root.removal.name:"")}}
+    contentItem:Column{DetailText{width:confirmRemoval.availableWidth;color:confirmRemoval.textColor;text:qsTr("Forget %1 and its saved login on this device? Nothing on the Jellyfin server will be deleted.").arg(root.removal?root.removal.name:"")}}
     onAccepted:if(root.removal)root.service.connectionRequest("remove",{id:root.removal.id,expectedName:root.removal.name},function(ok){if(ok)root.removal=null})
   }
 }
