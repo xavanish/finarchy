@@ -754,7 +754,6 @@ Item {
               text: root.service ? root.service.server : ""
               placeholderText: "https://jellyfin.example.com"
               onAccepted: userField.forceActiveFocus()
-              onTextChanged: allowHttp.checked = false
             }
 
             TextField {
@@ -775,18 +774,6 @@ Item {
               onAccepted: signIn()
             }
 
-            LocalHttpConsent {
-              id: allowHttp
-              objectName: "finarchyLoginHttpConsent"
-              width: parent.width
-              visible: loginScreen.needsHttpConsent
-              address: serverField.text
-              surfaceColor: Commons.Color.background
-              textColor: Commons.Color.foreground
-              mutedColor: Commons.Color.muted
-              warningColor: Commons.Color.urgent
-            }
-
             Connections {
               target: root.service
               function onServerChanged() {
@@ -802,35 +789,49 @@ Item {
 
             Button {
               objectName: "finarchyLoginSignIn"
-              text: root.service && root.service.loading
-                ? "Signing in…"
-                : (loginScreen.needsHttpConsent && allowHttp.checked ? qsTr("Allow HTTP and sign in") : qsTr("Sign in"))
-              enabled: !(root.service && root.service.loading) && (!loginScreen.needsHttpConsent || allowHttp.checked)
+              text: root.service && root.service.loading ? "Signing in…" : qsTr("Sign in")
+              enabled: !(root.service && root.service.loading)
               bordered: true
               onClicked: signIn()
             }
           }
 
+          LocalHttpPrompt {
+            id: httpPrompt
+            objectName: "finarchyLoginHttpPrompt"
+            parent: Controls.Overlay.overlay
+            anchors.centerIn: parent
+            onConfirmed: signInConfirmed()
+          }
+
           function signIn() {
             if (!root.service) return
             if (root.service.loading) return
-            if (loginScreen.needsHttpConsent && !allowHttp.checked) return
-            root.loginFailed = false
-            root.loginError = ""
             var address = loginScreen.normalizedAddress
-            function submit() {
-              root.service.login(address, userField.text, passwordField.text,
-                function (ok, error) {
-                  if (ok) return
-                  root.showLoginFailure(error)
-                })
-            }
-            if (!loginScreen.needsHttpConsent) {
-              submit()
+            if (address === "") { serverField.forceActiveFocus(); return }
+            if (loginScreen.needsHttpConsent) {
+              httpPrompt.address = address
+              httpPrompt.open()
               return
             }
-            // One explicit consent covers the save and the sign-in. The saved
-            // entry must exist first so the backend can verify the address.
+            submitSignIn(address)
+          }
+
+          function submitSignIn(address) {
+            root.loginFailed = false
+            root.loginError = ""
+            root.service.login(address, userField.text, passwordField.text,
+              function (ok, error) {
+                if (ok) return
+                root.showLoginFailure(error)
+              })
+          }
+
+          // Runs only after the HTTP warning was accepted. The saved entry must
+          // exist first so the backend can verify the address.
+          function signInConfirmed() {
+            if (!root.service) return
+            var address = loginScreen.normalizedAddress
             var saved = loginScreen.savedAddress
             if (saved) {
               root.service.connectionRequest("edit", {
@@ -843,14 +844,14 @@ Item {
                 allowHttp: true
               }, function (ok) {
                 if (!ok) { root.showLoginFailure(root.service.serverError); return }
-                submit()
+                submitSignIn(address)
               })
               return
             }
             var host = address.replace(/^[a-z]+:\/\//i, "").split("/")[0]
             root.service.connectionRequest("add", { name: host, url: address, allowHttp: true }, function (ok) {
               if (!ok) { root.showLoginFailure(root.service.serverError); return }
-              submit()
+              submitSignIn(address)
             })
           }
         }

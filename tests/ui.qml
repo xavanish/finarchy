@@ -416,6 +416,26 @@ ShellRoot {
     }
     return null
   }
+  // Popups are QObjects, not Items, so they are reachable through `data`
+  // rather than `children`.
+  function findObject(item, predicate) {
+    if (!item) return null
+    if (predicate(item)) return item
+    var lists = [item.data || [], item.contentData || []]
+    for (var l = 0; l < lists.length; l++) {
+      for (var i = 0; i < lists[l].length; i++) {
+        var result = findObject(lists[l][i], predicate)
+        if (result) return result
+      }
+    }
+    var children = item.children || []
+    for (var j = 0; j < children.length; j++) {
+      if (lists[0].indexOf(children[j]) >= 0) continue
+      var found = findObject(children[j], predicate)
+      if (found) return found
+    }
+    return null
+  }
   function currentPage() { var loader=find(app.data[0].contentItem,x=>x.objectName==="finarchyBody"); return loader ? loader.item : null }
   function captureItem(item,name) {
     capturesPending++
@@ -1073,6 +1093,18 @@ ShellRoot {
     menu.close()
     menu.configure()
     harness.verify(menu.addressDialog.visible&&menu.addressDialog.parent!==null&&harness.find(menu.addressDialog.contentItem,x=>x.objectName==="finarchyConnectionUrl")!==null,"native server manager supports adding named independent connections")
+    var addName=harness.find(menu.addressDialog.contentItem,x=>x.objectName==="finarchyConnectionName")
+    var addUrl=harness.find(menu.addressDialog.contentItem,x=>x.objectName==="finarchyConnectionUrl")
+    var addButton=harness.find(menu.addressDialog.contentItem,x=>x.objectName==="finarchyAddServer")
+    addName.text="Private server";addUrl.text="http://192.0.2.12:8096";addButton.clicked()
+    var httpPrompt=harness.findObject(menu,x=>x.objectName==="finarchyServerHttpPrompt")
+    harness.verify(httpPrompt!==null&&httpPrompt.visible,"adding a private HTTP server asks for Yes/No confirmation")
+    var addCalls=fake.connectionRequests.length
+    harness.find(httpPrompt.footer,x=>x.objectName==="finarchyHttpDecline").clicked()
+    harness.verify(!httpPrompt.visible&&fake.connectionRequests.length===addCalls,"declining the add confirmation saves nothing")
+    addButton.clicked();harness.find(httpPrompt.footer,x=>x.objectName==="finarchyHttpAccept").clicked()
+    var addRequest=fake.connectionRequests.slice(-1)[0]
+    harness.verify(addRequest.action==="add"&&addRequest.params.url==="http://192.0.2.12:8096"&&addRequest.params.allowHttp===true,"accepting the add confirmation saves the private address with permission")
     harness.verify(harness.find(menu.addressDialog.contentItem,x=>x.objectName==="finarchyEditServer_first")!==null,"saved server rows offer Edit beside Remove")
     menu.edit(fake.connectionEntries[0])
     var edit=menu.editDialog.contentItem
@@ -2255,31 +2287,33 @@ ShellRoot {
         var viewport=app.data[0].contentItem.children[0]
         harness.verify(harness.find(viewport,x=>x.objectName==="finarchyLoginServer").text===fake.server,"signed-out saved-server selection prefills its address")
         harness.find(viewport,x=>x.objectName==="finarchyLoginPassword").text="synthetic typed password"
-        var savedEntries=fake.connectionEntries
-        fake.connectionEntries=[];fake.loginRequests=[]
         var server=harness.find(viewport,x=>x.objectName==="finarchyLoginServer")
-        server.text="http://192.168.1.193:8096"
-        var consent=harness.find(viewport,x=>x.objectName==="finarchyAllowLocalHttp")
         var signIn=harness.find(viewport,x=>x.objectName==="finarchyLoginSignIn")
-        harness.verify(consent!==null&&consent.visible&&consent.enabled&&!consent.checked,"an unsaved private HTTP address asks for consent on the sign-in form itself")
-        harness.verify(!signIn.enabled,"sign-in waits for explicit HTTP consent")
-        consent.checked=true
-        harness.verify(signIn.enabled&&signIn.text.indexOf("Allow HTTP")===0,"one consent unlocks a single allow-and-sign-in action")
-        harness.captureItem(viewport,"login-http-consent")
-        server.text="http://192.168.1.194:8096"
-        harness.verify(!consent.checked&&!signIn.enabled,"editing the address requires fresh consent")
         server.text="http://192.168.1.193:8096"
-        consent.checked=true
+        harness.verify(signIn.enabled,"sign-in stays available for a typed private HTTP address")
         signIn.clicked()
-        var add=fake.connectionRequests.slice(-1)[0]
-        harness.verify(add.action==="add"&&add.params.url==="http://192.168.1.193:8096"&&add.params.allowHttp===true,"consented sign-in saves the private address with explicit HTTP permission")
-        harness.verify(fake.loginRequests.length===1&&fake.loginRequests[0].server==="http://192.168.1.193:8096","consented sign-in continues to the same address in one step")
-        fake.connectionEntries=[{id:"lan",name:"192.168.1.193:8096",url:"http://192.168.1.193:8096",allowHttp:true,active:false}]
-        harness.verify(!consent.visible&&signIn.enabled&&signIn.text==="Sign in","a saved permitted address signs in without asking again")
-        fake.connectionEntries=savedEntries
-        harness.captureItem(viewport,"login-http-consent")
+        var prompt=harness.findObject(app.data[0].contentItem,x=>x.objectName==="finarchyLoginHttpPrompt")
+        harness.verify(prompt!==null&&prompt.visible,"signing in to an unapproved HTTP address opens a warning")
+        harness.verify(harness.find(prompt.footer,x=>x.objectName==="finarchyHttpAccept").text==="Yes"&&harness.find(prompt.footer,x=>x.objectName==="finarchyHttpDecline").text==="No","the HTTP warning asks Yes or No")
+        harness.captureItem(viewport,"login-http-prompt")
       }else if(step===107){
         var viewport=app.data[0].contentItem.children[0]
+        var prompt=harness.findObject(app.data[0].contentItem,x=>x.objectName==="finarchyLoginHttpPrompt")
+        var signIn=harness.find(viewport,x=>x.objectName==="finarchyLoginSignIn")
+        var requestsBefore=fake.connectionRequests.length,loginsBefore=fake.loginRequests.length
+        harness.find(prompt.footer,x=>x.objectName==="finarchyHttpDecline").clicked()
+        harness.verify(!prompt.visible&&fake.connectionRequests.length===requestsBefore&&fake.loginRequests.length===loginsBefore,"declining the HTTP warning sends nothing")
+        signIn.clicked()
+        harness.verify(prompt.visible,"signing in again reopens the HTTP warning")
+        harness.find(prompt.footer,x=>x.objectName==="finarchyHttpAccept").clicked()
+        var add=fake.connectionRequests.slice(-1)[0]
+        harness.verify(add.action==="add"&&add.params.url==="http://192.168.1.193:8096"&&add.params.allowHttp===true,"accepting saves the private address with explicit HTTP permission")
+        harness.verify(fake.loginRequests.length===loginsBefore+1&&fake.loginRequests.slice(-1)[0].server==="http://192.168.1.193:8096","accepting continues to sign-in in one step")
+        var original=fake.connectionEntries
+        fake.connectionEntries=[{id:"lan",name:"LAN",url:"http://192.168.1.193:8096",allowHttp:true,active:false}]
+        signIn.clicked()
+        harness.verify(!prompt.visible&&fake.loginRequests.length===loginsBefore+2,"a saved permitted address signs in without the warning")
+        fake.connectionEntries=original
         fake.server="https://selected-two.example.invalid";fake.userName="Viewer two"
         harness.verify(harness.find(viewport,x=>x.objectName==="finarchyLoginServer").text===fake.server&&harness.find(viewport,x=>x.objectName==="finarchyLoginUser").text==="Viewer two","changing an unsigned server updates both sign-in defaults")
         harness.verify(harness.find(viewport,x=>x.objectName==="finarchyLoginPassword").text==="","switching unsigned servers never carries a typed password across")
