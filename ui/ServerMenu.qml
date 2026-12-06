@@ -89,6 +89,7 @@ Controls.Menu {
         width: parent.width
         address: urlInput.text
         enabled: urlInput.enabled
+        surfaceColor: editor.surfaceColor
         textColor: editor.textColor
         mutedColor: editor.mutedColor
         warningColor: editor.warningColor
@@ -122,6 +123,7 @@ Controls.Menu {
         width: parent.width
         address: editUrl.text
         enabled: editUrl.enabled
+        surfaceColor: editEntry.surfaceColor
         textColor: editEntry.textColor
         mutedColor: editEntry.mutedColor
         warningColor: editEntry.warningColor

@@ -5,6 +5,7 @@ import qs.Commons
 Column {
   id: root
   required property string address
+  required property color surfaceColor
   required property color textColor
   required property color mutedColor
   required property color warningColor
@@ -19,6 +20,23 @@ Column {
     text: qsTr("Allow HTTP for this address")
     enabled: root.usesHttp
     palette.windowText: root.usesHttp ? root.textColor : root.mutedColor
+    indicator: Rectangle {
+      implicitWidth: Style.space(16)
+      implicitHeight: implicitWidth
+      x: optIn.mirrored ? optIn.width - width - optIn.rightPadding : optIn.leftPadding
+      y: (optIn.height - height) / 2
+      radius: Style.space(2)
+      color: optIn.checked ? root.textColor : "transparent"
+      border.color: optIn.visualFocus ? root.textColor : root.mutedColor
+      border.width: optIn.visualFocus ? 2 : 1
+      DetailText {
+        anchors.centerIn: parent
+        visible: optIn.checked
+        text: "✓"
+        color: root.surfaceColor
+        font.bold: true
+      }
+    }
   }
   DetailText {
     width: parent.width
