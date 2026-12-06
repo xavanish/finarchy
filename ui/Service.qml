@@ -19,6 +19,12 @@ Item {
   readonly property string executable: Quickshell.env("FINARCHY_BIN") || (pluginDir + "/scripts/finarchy-backend")
   // Allows isolated state-machine tests without launching a real saved session.
   property bool backendEnabled: true
+  property bool backendStopped: false
+  readonly property bool backendActionPending: _backendAction !== ""
+  property bool _backendWanted: true
+  property string _backendAction: ""
+  property var _backendActionCallback: null
+  property bool _shutdownSent: false
 
   property bool ready: false
   property bool configured: false
@@ -259,6 +265,10 @@ Item {
   }
 
   function call(method, params, callback) {
+    if (root._shutdownSent && method !== "shutdown") {
+      if (callback) callback(null, qsTr("Finarchy is shutting down."))
+      return
+    }
     if (!backend.running) {
       if (callback) callback(null, root._startupError || "The backend is not running.")
       return
@@ -273,7 +283,7 @@ Item {
     if (!status) return
     var temporaryConnectionId = String(status.temporaryConnectionId || "")
     var scopeChanged = root.temporaryConnectionId !== temporaryConnectionId
-    var accountChanged = scopeChanged || !status.configured || root.server !== String(status.server || "") || root.userId !== String(status.userId || "")
+    var accountChanged = scopeChanged || !status.configured || !root.configured || root.server !== String(status.server || "") || root.userId !== String(status.userId || "")
     if (accountChanged || root.userName !== String(status.userName || "")) { clearAccount(); closeProfile() }
     if (accountChanged) closeDashboard()
     root.ready = true
@@ -1326,7 +1336,7 @@ Item {
   property string episodeNavigationError: ""
 
   function play(item, fromStart, options) {
-    if (!item) return
+    if (!item || root.backendActionPending) return
     var keepFullscreen=!!(options && options.keepFullscreen)
     root.cancelNextUp(keepFullscreen)
     root.transitioningNext=keepFullscreen
@@ -1541,10 +1551,66 @@ Item {
 
   // ------------------------------------------------------------- process
 
+  function startBackend() {
+    if (!backendEnabled || backend.running || backendActionPending) return
+    root.backendStopped = false
+    root._startupError = ""
+    root.lastError = ""
+    root._backendWanted = false
+    Qt.callLater(function() {
+      if (!root.backendStopped && !root.backendActionPending) root._backendWanted = true
+    })
+  }
+
+  function finishBackendAction(error) {
+    var callback = root._backendActionCallback
+    root._backendActionCallback = null
+    root._backendAction = ""
+    root._shutdownSent = false
+    if (callback) callback(error)
+  }
+
+  function requestBackendAction(action, callback) {
+    if ((action !== "restart" && action !== "exit") || root.backendActionPending) return
+    if (!backend.running) {
+      if (action === "restart") startBackend()
+      else { root.backendStopped = true; root._backendWanted = false }
+      if (callback) callback("")
+      return
+    }
+    root._backendActionCallback = callback
+    root._backendAction = action
+    // Before the first status reply no player, download, or editor could
+    // have started. An unresponsive startup cannot process a shutdown RPC.
+    if (!root.ready && backend.processId) {
+      root._shutdownSent = true
+      backend.signal(15)
+      return
+    }
+    sendBackendShutdown()
+  }
+
+  function sendBackendShutdown() {
+    if (!root.backendActionPending || root._shutdownSent
+        || (root.playbackSyncPending && !root.playbackSyncError)) return
+    root._shutdownSent = true
+    call("shutdown", {}, function(result, error) {
+      if (error) root.finishBackendAction(error)
+    })
+  }
+
+  onPlaybackSyncPendingChanged: Qt.callLater(root.sendBackendShutdown)
+  onPlaybackSyncErrorChanged: Qt.callLater(root.sendBackendShutdown)
+  Timer {
+    running: root.backendActionPending && !root._shutdownSent
+    interval: 20000
+    onTriggered: root.finishBackendAction(qsTr("Finarchy is still saving playback progress. Try again when it finishes."))
+  }
+
   Process {
     id: backend
     command: [root.executable]
-    running: root.backendEnabled
+    running: root.backendEnabled && root._backendWanted
     stdinEnabled: true
     stdout: SplitParser {
       onRead: function (line) { root.handleLine(line) }
@@ -1559,12 +1625,24 @@ Item {
         root.refresh()
       })
     }
-    onExited: {
+    onExited: function(exitCode, exitStatus) {
+      var action = root._backendAction
+      root._backendWanted = false
+      root._pending = ({})
       root._serverGeneration+=1;root.serverBusy=false;root.serverSwitching=false
       root.closeProfile()
       root.clearAccount()
+      root.loading = false
+      root.configured = false
       root.ready = false
-      root._startupError = qsTr("The Finarchy backend stopped. See the README for installation help.")
+      if (action === "") {
+        root._startupError = qsTr("The Finarchy backend stopped. See the README for installation help.")
+        root.lastError = root._startupError
+        return
+      }
+      root.backendStopped = action === "exit"
+      root.finishBackendAction("")
+      if (action === "restart") root.startBackend()
     }
   }
 

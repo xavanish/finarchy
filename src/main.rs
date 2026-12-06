@@ -437,6 +437,7 @@ struct State {
     switching: servers::Switching,
     temporary: Option<TemporarySession>,
     temporary_reporters: Vec<TemporaryReporter>,
+    active_downloads: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[derive(Clone)]
@@ -1178,6 +1179,7 @@ fn main() {
         switching: servers::Switching::default(),
         temporary: None,
         temporary_reporters: Vec::new(),
+        active_downloads: Arc::default(),
     };
 
     // The UI asks for status first; nothing else is needed at startup.
@@ -1194,6 +1196,25 @@ fn main() {
         let id = message.get("id").cloned().unwrap_or(Value::Null);
         let method = string_of(&message, "method");
         let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        if method == "shutdown" {
+            if state
+                .active_downloads
+                .load(std::sync::atomic::Ordering::Acquire)
+                > 0
+            {
+                reply_error(
+                    &id,
+                    "Wait for Finarchy’s downloads to finish before quitting or restarting.",
+                );
+            } else if state.playing.is_some() {
+                reply_error(&id, "Stop playback before quitting or restarting Finarchy.");
+            } else {
+                reply(&id, json!({"shuttingDown": true}));
+                break;
+            }
+            continue;
+        }
 
         if method == "connections" && params["action"] == "select" {
             if let Err(error) = connections::begin(&state, &params, id.clone()) {

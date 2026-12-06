@@ -201,12 +201,13 @@ it falls back to **Finarchy**. Without a usable server logo, the header always
 shows the bundled Finarchy logo beside **Finarchy**, even if a server name is known. The window title and bar tooltip follow the server,
 but the **bar/tray icon always uses the Finarchy logo**, overriding server artwork
 only in the bar/tray. Left-click toggles the window; **right-click** opens a themed
-menu with **Reload** and **Exit**. Reload returns to Home and reloads data/server
-branding (including the logo), without restarting the shared shell/backend. Exit
-closes the Finarchy window and stops its open-window polling, not the desktop shell;
-the tray stays available to reopen it. Both actions respect pending saves, unsaved
-editor confirmation and playback navigation guards. Escape dismisses the menu;
-Up/Down and Enter support keyboard selection.
+menu with **Reload**, **Restart Finarchy**, and **Quit Finarchy**. Reload returns
+to Home and refreshes data and server branding. Restart starts a fresh Finarchy
+helper and opens the window. Quit closes the window and stops the helper; click
+the bar icon to start Finarchy again. Restart and Quit keep the desktop shell
+running and refuse to interrupt downloads. The actions respect pending saves,
+unsaved edits, and playback confirmation. Escape dismisses the menu; Up/Down
+and Enter support keyboard selection.
 The application's plugin/launcher identity remains Finarchy. It returns to the main library home screen from details, folder browsing,
 profile, dashboard, Users, Libraries, Plugins, and Scheduled tasks, clearing the old navigation stack and
 refreshing home data read-only. Server artwork has no rectangular hover/focus

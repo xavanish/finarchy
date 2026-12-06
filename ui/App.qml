@@ -58,10 +58,11 @@ Item {
   function open(payloadJson) {
     var payload={}
     try { payload=JSON.parse(payloadJson || "{}") || {} } catch(error) {}
-    if (payload.trayAction === "reload" || payload.trayAction === "exit") {
-      if (payload.trayAction === "exit" && !opened) return
-      opened=true
-      if(service)service.windowOpen=true
+    if (["reload", "restart", "exit"].includes(payload.trayAction)) {
+      if (payload.trayAction !== "exit") {
+        opened = true
+        if (service) service.windowOpen = true
+      }
       requestTrayAction(payload.trayAction)
       Qt.callLater(function() { if(root.opened)content.forceActiveFocus() })
       return
@@ -70,20 +71,35 @@ Item {
     loginFailed = false
     loginError = ""
     if (service) service.windowOpen = true
+    if (service && service.backendStopped) service.startBackend()
     if (service && service.configured) service.refresh()
     Qt.callLater(function () { content.forceActiveFocus() })
   }
 
   function requestTrayAction(action) {
-    if(!service || (action!=="reload" && action!=="exit"))return
-    var proceed=function() {
-      if(action==="exit")root.finishClose()
-      else {root.service.refreshBranding();root.service.refresh()}
+    if (!service || service.backendActionPending || service.serverBusy
+        || adminSaving || service.profileSaving || service.actionLoading
+        || (!configured && service.loading)) return
+    var proceed = function() {
+      if (action === "reload") {
+        root.service.refreshBranding()
+        root.service.refresh()
+        return
+      }
+      root.service.requestBackendAction(action, function(error) {
+        if (error) {
+          root.opened = true
+          root.service.windowOpen = true
+          root.service.notice = error
+        } else if (action === "exit") root.finishClose(true)
+        else {
+          root.loginFailed = false
+          root.loginError = ""
+        }
+      })
     }
-    // Reuse editor/save and playback confirmation gates. Reload is app-scoped:
-    // refresh data/branding, never kill this shared shell or the backend reporter.
-    if(configured && ready)navigateMedia(proceed)
-    else if(action==="exit")close()
+    // Reuse the editor safeguards and let the player take its final sample.
+    if (opened && configured && ready) navigateMedia(proceed)
     else proceed()
   }
 
@@ -182,7 +198,7 @@ Item {
     finishClose()
   }
 
-  function finishClose() {
+  function finishClose(backendEnded) {
     pendingAccountNavigation = null
     playbackNavigation.close()
     window.fullscreen = false
@@ -190,7 +206,7 @@ Item {
     serverMenu.dismiss()
     accountMenu.close()
     if (service) {
-      service.stop()
+      if (!backendEnded) service.stop()
       service.closeProfile()
       service.closeDashboard()
       service.windowOpen = false

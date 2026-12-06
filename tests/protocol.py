@@ -226,6 +226,8 @@ class ProtocolTest(unittest.TestCase):
                     self.json_response(fixture.dashboard_activity)
                     return
                 if self.path.endswith("/Download"):
+                    if hasattr(fixture, "download_release"):
+                        fixture.download_release.wait(5)
                     self.send_response(200)
                     self.send_header("Content-Length", "16")
                     self.end_headers()
@@ -2573,6 +2575,29 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn("error", self.action("download", path=str(destination), confirmed=True))
         self.assertNotIn("error", self.action("delete", confirmed=True))
         self.assertTrue(self.deleted)
+
+    def test_shutdown_preserves_active_playback_and_download(self):
+        self.profile_user["Id"] = "abcdef"
+        playing = self.call("play", {"itemId": "abc"})["result"]
+        result = self.call("shutdown")
+        self.assertIn("Stop playback", result["error"]["message"])
+        self.call("stop", {"playSessionId": playing["playSessionId"]})
+
+        self.download_release = threading.Event()
+        destination = Path(self.directory.name) / "download-before-shutdown.mkv"
+        self.assertTrue(self.action("download", path=str(destination), confirmed=True)["result"]["started"])
+        try:
+            result = self.call("shutdown")
+            self.assertIn("downloads to finish", result["error"]["message"])
+            self.assertIsNone(self.process.poll())
+        finally:
+            self.download_release.set()
+
+        while json.loads(self.process.stdout.readline()).get("method") != "task.finished":
+            continue
+        self.assertEqual(destination.read_bytes(), b"mock movie bytes")
+        self.assertTrue(self.call("shutdown")["result"]["shuttingDown"])
+        self.assertEqual(self.process.wait(timeout=5), 0)
 
 
 if __name__ == "__main__":

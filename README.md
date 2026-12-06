@@ -13,7 +13,9 @@
 > omarchy restart shell
 > ```
 >
-> In Finarchy, add or edit a private IP under **Server → Manage servers** and look for **Allow HTTP for this address**. To return to the verified build, select an HTTPS or loopback connection, close Finarchy, then run `git switch main` from the plugin directory and restart the shell.
+> If you're already on this branch, use `git pull --ff-only` from the plugin directory and restart the shell. In Finarchy, look for **Allow HTTP for this address** under **Server → Manage servers**, and try **Restart Finarchy** or **Quit Finarchy** from the bar icon's right-click menu.
+>
+> To return to the verified build, select an HTTPS or loopback connection, close Finarchy, then run `git switch main` from the plugin directory and restart the shell.
 
 ![Finarchy Home with Continue watching, libraries, and Next Up in a fictional demo library](docs/screenshots/home.png)
 
