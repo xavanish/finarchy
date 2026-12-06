@@ -428,6 +428,9 @@ ShellRoot {
     id: fake
     property bool ready: true
     property bool configured: true
+    property bool backendStopped: false
+    property bool backendActionPending: false
+    property var backendActions: []
     property bool showBarIcon: true
     property var clientSettings: ({posterSize:"Normal",showYears:true,showLibraries:true,showContinue:true,showRecent:true,continueFirst:false,defaultVolume:80,videoFit:"Fit",subtitleSize:24,subtitleColor:"White",subtitleBackground:"Dim",subtitleBold:true,subtitlePosition:"Bottom",seekBack:15,seekForward:15,wheelVolume:true,clickPause:true})
     readonly property var nativeFields: {
@@ -672,6 +675,11 @@ ShellRoot {
     property int brandingRefreshes: 0
      function refresh() { refreshes++;if(Array.isArray(refreshNextUpItems)){nextUpHomeItems=refreshNextUpItems;nextUpHomeError=""} }
     function refreshBranding() { brandingRefreshes++ }
+    function requestBackendAction(action, callback) {
+      backendActions=backendActions.concat([action])
+      backendStopped=action==="exit"
+      callback("")
+    }
     function stop(options) {playbackStopping();stopReports=stopReports.concat([{sample:lastPlaybackSample,options:options||{}}]);playing=null}
     function browse(item, back) { libraryPath = [{id: "bbb", name: "Movies"}]; libraryItems = continueItems }
     function homeView() { detail = null; libraryPath = []; libraryItems = [];searchOpen=false;searchItems=[];searchQuery="" }
@@ -2259,7 +2267,7 @@ ShellRoot {
         harness.verify(barFixture.trayMenu.open&&fakeBar.shell.toggles===1,"right-click opens the tray menu without toggling the app window")
       }else if(step===109){
         var menu=barFixture.trayMenu,items=barFixture.trayMenuItems
-        harness.verify(items.children.length===2&&items.children[0].text==="Reload"&&items.children[1].text==="Exit","tray dropdown has exactly Reload and Exit")
+        harness.verify(items.children.length===3&&items.children[0].text==="Reload"&&items.children[1].text==="Restart Finarchy"&&items.children[2].text==="Quit Finarchy","tray dropdown lists Reload, Restart and Quit")
         if(harness.diagnosticEventDelay>0){
           var before=harness.suppressedReentries
           profileChecks.triggered()
@@ -2279,8 +2287,8 @@ ShellRoot {
         barFixture.trayMenuItems.children[0].clicked()
         harness.verify(app.opened&&fake.brandingRefreshes===count+1&&JSON.parse(fakeBar.shell.summons.slice(-1)[0].args).trayAction==="reload","tray Reload refreshes branding in the existing app without restarting the shared shell")
         fake.profileSaving=true
-        app.open('{"trayAction":"reload"}');app.open('{"trayAction":"exit"}')
-        harness.verify(app.opened&&fake.brandingRefreshes===count+1,"tray actions cannot interrupt a pending profile save")
+        app.open('{"trayAction":"reload"}');app.open('{"trayAction":"restart"}');app.open('{"trayAction":"exit"}')
+        harness.verify(app.opened&&fake.brandingRefreshes===count+1&&fake.backendActions.length===0,"tray actions cannot interrupt a pending profile save")
         fake.profileSaving=false;app.navigateAccount("profile",1)
       }else if(step===111){
         var page=harness.currentPage()
@@ -2291,10 +2299,12 @@ ShellRoot {
         harness.verify(page.dirty&&confirm.visible&&fake.brandingRefreshes===count,"tray Reload asks before discarding a profile draft")
         confirm.reject()
         app.open('{"trayAction":"exit"}');confirm.reject()
-        harness.verify(app.opened&&page.dirty,"canceling tray Exit preserves the window and unsaved draft")
+        harness.verify(app.opened&&page.dirty&&fake.backendActions.length===0,"canceling Quit preserves the window and unsaved draft")
         page.passwordEditor.clear()
         barFixture.trayMenuItems.children[1].clicked()
-        harness.verify(!app.opened&&!fake.windowOpen,"tray Exit closes only Finarchy and disables closed-window polling")
+        harness.verify(app.opened&&fake.windowOpen&&fake.backendActions.join(",")==="restart","Restart requests a fresh Finarchy helper and keeps the window open")
+        barFixture.trayMenuItems.children[2].clicked()
+        harness.verify(!app.opened&&!fake.windowOpen&&fake.backendStopped&&fake.backendActions.join(",")==="restart,exit","Quit stops the helper and closes the window")
         var count=fakeBar.shell.summons.length
         barFixture.trayAction("exit")
         harness.verify(fakeBar.shell.summons.length===count&&!app.opened,"Exit on an already closed app never reopens it")

@@ -597,6 +597,8 @@ fn download(state: &State, params: &Value, item: &Value) -> Result<Value, String
         .open(&partial)
         .map_err(|e| format!("Cannot create download: {e}"))?;
     let overwrite = params["overwrite"] == true;
+    let active_downloads = state.active_downloads.clone();
+    active_downloads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     std::thread::spawn(move || {
         let result = (|| -> Result<(), String> {
             let response = ureq::get(&format!("{server}/Items/{id}/Download"))
@@ -624,6 +626,7 @@ fn download(state: &State, params: &Value, item: &Value) -> Result<Value, String
         if result.is_err() {
             let _ = std::fs::remove_file(&partial);
         }
+        active_downloads.fetch_sub(1, std::sync::atomic::Ordering::Release);
         notify(
             "task.finished",
             json!({"title":title,"error":result.err(),"message":"Download finished."}),

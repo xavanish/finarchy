@@ -13,7 +13,9 @@
 > omarchy restart shell
 > ```
 >
-> In Finarchy, add or edit a private IP under **Server → Manage servers** and look for **Allow HTTP for this address**. To return to the verified build, select an HTTPS or loopback connection, close Finarchy, then run `git switch main` from the plugin directory and restart the shell.
+> If you're already on this branch, use `git pull --ff-only` from the plugin directory and restart the shell. In Finarchy, look for **Allow HTTP for this address** under **Server → Manage servers**, and try **Restart Finarchy** or **Quit Finarchy** from the bar icon's right-click menu.
+>
+> To return to the verified build, select an HTTPS or loopback connection, close Finarchy, then run `git switch main` from the plugin directory and restart the shell.
 
 ![Finarchy Home with Continue watching, libraries, and Next Up in a fictional demo library](docs/screenshots/home.png)
 
@@ -32,19 +34,9 @@
 
 You’ll need an **Omarchy desktop** and access to a **Jellyfin server**. Finarchy has been tested on Omarchy 4.5 with Qt 6.12 and Jellyfin 12.4.
 
-### Add Plugin (Linux x86‑64)
-
-In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.git`, or run:
-
-```sh
-omarchy plugin add https://github.com/xavanish/finarchy.git --enable
-```
-
-The [Jellyfin helper](prebuilt/README.md) is bundled, so no Rust build or separate download is needed. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
-
 ### Build from source
 
-For development or systems that can’t use the Linux x86‑64 bundle, see the [source setup instructions](CONTRIBUTING.md).
+This branch is the source snapshot used to build the test helper. See the [source setup instructions](CONTRIBUTING.md).
 
 ## Open Finarchy
 

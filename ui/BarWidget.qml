@@ -33,10 +33,10 @@ BarWidget {
   readonly property var trayMenu: contextMenu
   readonly property var trayMenuItems: menuItems
   function trayAction(action) {
-    if(action!=="reload" && action!=="exit")return
+    if (!["reload", "restart", "exit"].includes(action)) return
     contextMenu.close()
     if (!bar || !bar.shell || typeof bar.shell.summon !== "function") return
-    if (action === "exit" && typeof bar.shell.isPluginOpen === "function" && !bar.shell.isPluginOpen(moduleName)) return
+    if (action === "exit" && service && service.backendStopped) return
     bar.shell.summon(moduleName, JSON.stringify({trayAction:action}))
   }
 
@@ -45,8 +45,8 @@ BarWidget {
     objectName: "finarchyTrayMenu"
     anchorItem: button
     bar: root.bar
-    focusTarget: reloadAction
-    contentWidth: Style.space(180)
+    focusTarget: reloadAction.enabled ? reloadAction : restartAction
+    contentWidth: Style.space(205)
     contentHeight: fittedContentHeight(menuItems.implicitHeight)
     Column {
       id: menuItems
@@ -57,16 +57,28 @@ BarWidget {
         id: reloadAction
         objectName: "finarchyTrayReload"
         width: parent.width; text: qsTr("Reload"); leftAlign: true; focusable: true
+        enabled: !root.service || (!root.service.backendStopped && !root.service.backendActionPending)
         tooltipText: qsTr("Reload Home and server branding")
-        KeyNavigation.down: exitAction
+        KeyNavigation.down: restartAction
         onClicked: root.trayAction("reload")
+      }
+      Button {
+        id: restartAction
+        objectName: "finarchyTrayRestart"
+        width: parent.width; text: qsTr("Restart Finarchy"); leftAlign: true; focusable: true
+        enabled: !root.service || !root.service.backendActionPending
+        tooltipText: qsTr("Restart the Finarchy helper and open the window")
+        KeyNavigation.up: reloadAction
+        KeyNavigation.down: exitAction
+        onClicked: root.trayAction("restart")
       }
       Button {
         id: exitAction
         objectName: "finarchyTrayExit"
-        width: parent.width; text: qsTr("Exit"); leftAlign: true; focusable: true
-        tooltipText: qsTr("Close Finarchy without exiting the desktop shell")
-        KeyNavigation.up: reloadAction
+        width: parent.width; text: qsTr("Quit Finarchy"); leftAlign: true; focusable: true
+        enabled: !root.service || (!root.service.backendStopped && !root.service.backendActionPending)
+        tooltipText: qsTr("Close Finarchy and stop its background helper")
+        KeyNavigation.up: restartAction
         onClicked: root.trayAction("exit")
       }
     }
@@ -84,6 +96,7 @@ BarWidget {
 
     tooltipText: {
       if (!root.service) return "Finarchy"
+      if (root.service.backendStopped) return qsTr("Finarchy — stopped")
       if (!root.service.ready) return "Finarchy — starting"
       if (!root.service.configured) return "Finarchy — sign in to your server"
       if (root.service.playing) return root.safeTooltip("Playing: " + root.service.playing.title)

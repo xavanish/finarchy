@@ -238,6 +238,7 @@ mod tests {
             switching: crate::servers::Switching::default(),
             temporary: None,
             temporary_reporters: Vec::new(),
+            active_downloads: std::sync::Arc::default(),
         };
         let episode = json!({"Id":"aaa", "Type":"Episode", "SeriesId":"bbb", "SeriesPrimaryImageTag":"poster", "ImageTags":{"Primary":"still"}, "ParentThumbItemId":"bbb", "ParentThumbImageTag":"thumb"});
         assert!(image_urls(&state, &episode, false)[0].contains("/bbb/Images/Primary"));

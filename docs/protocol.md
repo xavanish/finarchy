@@ -11,6 +11,10 @@ One JSON object per line, both ways.
 Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
 `play`, `subtitle`, `stop`, `userData`, `itemAction`, `account`, `dashboard`, `users`, `libraries`, `plugins`, `tasks`, `profile`, `connections`, `search`, `inbox`, `server`, `branding`, `nextup`, `playback`, `episodeNeighbors`.
 
+- `shutdown`: exits the helper through its normal cleanup path. It refuses to
+  exit with an active player session or download. The frontend waits for the
+  process to exit before starting a replacement.
+
 - `connections`: `get`, confirmed `add`/`edit`/`remove`, and cancellable asynchronous
   `select` → `commit`/`cancel`; connection IDs are opaque, never credentials.
   Edit takes `id`, `name`, `url`, `expectedName`, `expectedUrl`; a changed address
