@@ -18,10 +18,13 @@ class MetadataTest(unittest.TestCase):
         packages = [p for p in lock["package"] if p["name"] == cargo["package"]["name"]]
         self.assertEqual(len(packages), 1)
         self.assertEqual(cargo["package"]["version"], packages[0]["version"])
-        self.assertEqual(cargo["package"]["version"], manifest["version"])
+        # A fourth plugin version component can mark a packaging revision
+        # without changing the bundled helper's Cargo version.
+        plugin_version = re.sub(r"^(\d+\.\d+\.\d+)\.[1-9]\d*$", r"\1", manifest["version"])
+        self.assertEqual(cargo["package"]["version"], plugin_version)
 
     def test_current_version_is_documented(self):
-        version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
+        version = json.loads((ROOT / "manifest.json").read_text())["version"]
         self.assertIn(f"**v{version} ·", (ROOT / "README.md").read_text())
         self.assertIn(f"## {version} —", (ROOT / "CHANGELOG.md").read_text())
         if "-stage." in version:

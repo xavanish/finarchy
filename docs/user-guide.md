@@ -253,12 +253,13 @@ address and current login, not two entries for its former aliases.
 
 HTTPS is the default for other machines. Loopback HTTP (`127.0.0.1` or
 `[::1]`) works without an exception when Jellyfin is on the same machine.
-For an HTTP-only server on a private network, add or edit its literal IP under
-**Server → Manage servers** and check **Allow HTTP for this address** before
-signing in. The option starts off and applies to that address only; public IPs
-and hostnames still require HTTPS. HTTP does not protect the password or session
-on the network. Changing the address or switching the option on or off clears
-that entry’s saved login. Finarchy never falls back from HTTPS to HTTP.
+For an HTTP-only server on a private network, enter its literal IP with
+`http://`. Finarchy asks you to confirm before signing in or saving that
+address in **Server → Manage servers**. Choose **Yes** to allow HTTP for
+that address only, or **No** to cancel. Public IPs and hostnames still require
+HTTPS. HTTP does not protect the password or session on the network. Changing
+the address or its HTTP permission clears the saved login. Finarchy never falls
+back from HTTPS to HTTP.
 
 Sign in once per connection. Credentials stay in the Secret Service, with private
 0600 files as fallback; they are not stored in the connection list or returned to

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.8.1 — Private HTTP confirmation and app controls
+
+- Ask **Yes** or **No** before allowing an unencrypted connection to a private literal IP. Approval is saved for that server address only. HTTPS remains the default.
+- Add **Restart Finarchy** and **Quit Finarchy** to the bar icon menu. Both act on Finarchy and its helper without restarting Omarchy. **Reload** refreshes Home and server branding.
+
 ## 0.2.8 — Marketplace candidate
 
 - Require HTTPS for sign-in and saved sessions on network addresses. HTTP remains available for literal loopback IPs, and an HTTPS session cannot switch to an HTTP alias.

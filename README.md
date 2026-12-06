@@ -2,20 +2,7 @@
 
 **A native Jellyfin client for the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your active Omarchy theme.
 
-**v0.2.8 · Local HTTP test build** · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
-
-> **Testing branch:** Omarchy’s Add Plugin flow still installs the verified `main` branch. To try this build, stop any playback, save your edits, and close Finarchy. From a terminal, switch an existing marketplace installation to the test branch:
->
-> ```sh
-> cd ~/.config/omarchy/plugins/io.github.xavanish.finarchy &&
-> git fetch origin staging/local-http-opt-in &&
-> git switch --track origin/staging/local-http-opt-in &&
-> omarchy restart shell
-> ```
->
-> If you're already on this branch, use `git pull --ff-only` from the plugin directory and restart the shell. In Finarchy, look for **Allow HTTP for this address** under **Server → Manage servers**, and try **Restart Finarchy** or **Quit Finarchy** from the bar icon's right-click menu.
->
-> To return to the verified build, select an HTTPS or loopback connection, close Finarchy, then run `git switch main` from the plugin directory and restart the shell.
+**v0.2.8.1 · Work in progress** · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
 ![Finarchy Home with Continue watching, libraries, and Next Up in a fictional demo library](docs/screenshots/home.png)
 
@@ -52,7 +39,7 @@ For development or systems that can’t use the Linux x86‑64 bundle, see the [
 
 Click the **Finarchy** icon in the Omarchy bar. Enter the same **server address** you use to open Jellyfin in your browser, then enter your Jellyfin username and password.
 
-Use **HTTPS** whenever your server offers it. Built-in loopback HTTP (`127.0.0.1` or `[::1]`) is for Jellyfin running on the same machine. For an HTTP-only server on a private network, open **Server → Manage servers**, add or edit the server by IP address, and check **Allow HTTP for this address** before signing in. HTTP does not protect your password or session on the network.
+Use **HTTPS** whenever your server offers it. Built-in loopback HTTP (`127.0.0.1` or `[::1]`) is for Jellyfin running on the same machine. For an HTTP-only server on a private network, enter its literal IP address with `http://`. When you press **Sign in**, choose **Yes** on the unencrypted connection warning to allow HTTP for that address and continue. HTTP does not protect your password or session on the network.
 
 | Shortcut | What it does |
 | --- | --- |

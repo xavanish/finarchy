@@ -1,9 +1,12 @@
 # Bundled Finarchy backend
 
-This review candidate includes the Linux x86‑64 backend at
+Finarchy includes the Linux x86‑64 backend at
 [`linux-x86_64/finarchy`](linux-x86_64/finarchy). Omarchy downloads it as part of the
 plugin checkout. The launcher prefers an explicitly installed `bin/finarchy`
 when present; otherwise it runs the bundled copy. It makes no download itself.
+
+Plugin version `0.2.8.1` reuses the tested backend. The helper reports `0.2.8`
+because Cargo versions use three numeric components.
 
 ## Build provenance
 
