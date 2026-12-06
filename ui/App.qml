@@ -782,6 +782,13 @@ Item {
               bordered: true
               onClicked: signIn()
             }
+            Button {
+              objectName: "finarchySetupLocalHttpButton"
+              visible: serverField.text.trim().toLowerCase().startsWith("http://")
+              enabled: !!root.service && !root.service.loading && !root.service.serverBusy
+              text: qsTr("Set up local HTTP…")
+              onClicked: serverMenu.configure(serverField.text.trim().replace(/\/+$/, ""))
+            }
           }
 
           function signIn() {
