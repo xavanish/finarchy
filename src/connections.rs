@@ -38,7 +38,7 @@ impl Entry {
         }
     }
     fn stored(&self) -> Value {
-        json!({"id":self.id,"name":self.name,"url":self.config.server,"userId":self.config.user_id,"userName":self.config.user_name,"serverId":self.config.server_id,"deviceId":self.config.device_id})
+        json!({"id":self.id,"name":self.name,"url":self.config.server,"userId":self.config.user_id,"userName":self.config.user_name,"serverId":self.config.server_id,"deviceId":self.config.device_id,"allowHttp":self.config.allow_http})
     }
 }
 fn load(active: &Config) -> Result<Vec<Entry>, String> {
@@ -81,6 +81,7 @@ fn load(active: &Config) -> Result<Vec<Entry>, String> {
                 user_name: string_of(raw, "userName"),
                 server_id: string_of(raw, "serverId"),
                 device_id: string_of(raw, "deviceId"),
+                allow_http: raw["allowHttp"] == true,
                 ..Config::default()
             },
         });
@@ -113,21 +114,33 @@ fn new_id() -> Result<String, String> {
 pub fn temporary_device_id() -> Result<String, String> {
     Ok(format!("{}-{}", crate::DEVICE_ID, new_id()?))
 }
+fn active_entry(config: &Config) -> Result<Entry, String> {
+    load(config)?
+        .into_iter()
+        .find(|e| e.config.server == config.server)
+        .ok_or_else(|| "The active server is not in the saved list.".into())
+}
 pub fn active_scope(config: &Config) -> Result<String, String> {
     if config.server.is_empty() {
         return Ok(String::new());
     }
-    let entries = load(config)?;
-    entries
-        .iter()
-        .find(|e| e.config.server == config.server)
-        .map(|e| e.scope().to_string())
-        .ok_or_else(|| "The active server is not in the saved list.".to_string())
+    Ok(active_entry(config)?.scope().to_string())
+}
+pub fn startup_scope(config: &mut Config) -> Result<String, String> {
+    let entry = active_entry(config)?;
+    config.allow_http = entry.config.allow_http;
+    crate::servers::credential_address(&config.server, config.allow_http)?;
+    if config.allow_http
+        && (entry.config.user_id.is_empty() || entry.config.user_id != config.user_id)
+    {
+        return Err("Sign in again to use this HTTP connection.".into());
+    }
+    Ok(entry.scope().to_string())
 }
 pub fn list(state: &State) -> Result<Value, String> {
     let entries = load(state.saved_config())?;
     Ok(
-        json!({"maximum":5,"entries":entries.iter().map(|e|json!({"id":e.id,"name":e.name,"url":e.config.server,"userName":e.config.user_name,"active":state.temporary.is_none() && e.config.server==state.config.server})).collect::<Vec<_>>()}),
+        json!({"maximum":5,"entries":entries.iter().map(|e|json!({"id":e.id,"name":e.name,"url":e.config.server,"userName":e.config.user_name,"active":state.temporary.is_none() && e.config.server==state.config.server,"allowHttp":e.config.allow_http})).collect::<Vec<_>>()}),
     )
 }
 pub fn prepare_login(state: &State, url: &str, selected: &str) -> Result<(Entry, bool), String> {
@@ -224,7 +237,7 @@ pub fn begin(state: &State, params: &Value, id: Value) -> Result<(), String> {
         .into_iter()
         .find(|e| e.id == string_of(params, "id"))
         .ok_or("This saved server no longer exists.")?;
-    crate::servers::require_credential_transport(&entry.config.server)?;
+    crate::servers::credential_address(&entry.config.server, entry.config.allow_http)?;
     let token = if entry.config.user_id.is_empty() {
         None
     } else {
@@ -251,7 +264,8 @@ pub fn request(state: &mut State, params: &Value) -> Result<Value, String> {
             if entries.len() >= 5 {
                 return Err("You can save up to five servers.".into());
             }
-            let url = crate::servers::credential_address(&string_of(params, "url"))?;
+            let allow_http = params["allowHttp"] == true;
+            let url = crate::servers::credential_address(&string_of(params, "url"), allow_http)?;
             if entries.iter().any(|e| e.config.server == url) {
                 return Err("This server address is already saved.".into());
             }
@@ -260,6 +274,7 @@ pub fn request(state: &mut State, params: &Value) -> Result<Value, String> {
                 name: label(&string_of(params, "name"))?,
                 config: Config {
                     server: url,
+                    allow_http,
                     ..Config::default()
                 },
             });
@@ -278,6 +293,7 @@ pub fn request(state: &mut State, params: &Value) -> Result<Value, String> {
             let previous = entries[index].clone();
             if string_of(params, "expectedName") != previous.name
                 || string_of(params, "expectedUrl") != previous.config.server
+                || (params["expectedAllowHttp"] == true) != previous.config.allow_http
             {
                 return Err("The server entry changed. Reopen Edit before saving.".into());
             }
@@ -289,19 +305,27 @@ pub fn request(state: &mut State, params: &Value) -> Result<Value, String> {
             {
                 return Err("This server address is already saved.".into());
             }
-            let changed = url != previous.config.server;
-            if changed {
-                crate::servers::require_credential_transport(&url)?;
+            let address_changed = url != previous.config.server;
+            let allow_http = params["allowHttp"]
+                .as_bool()
+                .unwrap_or(!address_changed && previous.config.allow_http);
+            if address_changed || allow_http {
+                crate::servers::credential_address(&url, allow_http)?;
             }
+            let changed = address_changed || allow_http != previous.config.allow_http;
             let active = previous.config.server == state.saved_config().server;
             if changed && active && state.playing.is_some() {
-                return Err("Stop playback before changing the active server address.".into());
+                return Err(
+                    "Stop playback before changing the active server address or HTTP permission."
+                        .into(),
+                );
             }
             entries[index].name = name;
             if changed {
                 // Never carry a saved credential to an edited, unverified destination.
                 entries[index].config = Config {
                     server: url,
+                    allow_http,
                     ..Config::default()
                 };
             }
@@ -324,7 +348,7 @@ pub fn request(state: &mut State, params: &Value) -> Result<Value, String> {
                 result["connections"] = list(state)?;
                 result["status"] = crate::status(state);
                 if let Some(error) = warning {
-                    result["status"]["connectionError"] = json!(format!("The address was changed and its login cleared, but active configuration could not be saved: {error}"));
+                    result["status"]["connectionError"] = json!(format!("The connection was changed and its login cleared, but active configuration could not be saved: {error}"));
                 }
             }
             Ok(result)

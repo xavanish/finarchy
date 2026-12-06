@@ -19,7 +19,7 @@ fn query(state: &State, query: &str) -> Result<Value, String> {
             "{}/Users/{}/Items?{}",
             state.config.server, state.config.user_id, query
         ),
-        state.token.as_deref(),
+        state,
     )
 }
 pub fn search(state: &State, params: &Value) -> Result<Value, String> {

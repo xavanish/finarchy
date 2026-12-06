@@ -145,7 +145,12 @@ pub fn begin_connection(
                 if !candidate.server_id.is_empty() && !same(&actual, &candidate.server_id) {
                     return Err("This address now belongs to a different server. Its saved session was not sent.".into());
                 }
-                let user = get_json(&format!("{}/Users/Me", candidate.server), Some(saved), true)?;
+                let user = get_json(
+                    &format!("{}/Users/Me", candidate.server),
+                    Some(saved),
+                    candidate.allowed_http_address(),
+                    true,
+                )?;
                 current()?;
                 let Some(user) = user else {
                     // A verified destination with an expired credential remains a
@@ -207,18 +212,27 @@ fn validate(
         "remote" => config.remote_server.clone(),
         _ => return Err("Choose Local network or Tailscale.".into()),
     };
-    let target = credential_address(&target)?;
-    if credential_address(&config.server)?.starts_with("https://") && target.starts_with("http://")
-    {
+    let target = address(&target)?;
+    if config.server.starts_with("https://") && target.starts_with("http://") {
         return Err("A saved HTTPS session cannot switch to HTTP. Sign in separately to a loopback address.".into());
     }
+    let allowed_http_address = config
+        .allowed_http_address()
+        .filter(|server| *server == target);
+    require_credential_transport(&target, allowed_http_address)?;
     let trusted = trusted_id(config)?;
     current()?;
     if !same(&identity(&target)?, &trusted) {
         return Err("This is a different Jellyfin server. Your session was not sent and the active address was not changed.".into());
     }
     current()?;
-    let user = get(&format!("{target}/Users/Me"), Some(token))?;
+    let user = get_json(
+        &format!("{target}/Users/Me"),
+        Some(token),
+        allowed_http_address,
+        false,
+    )?
+    .ok_or("Your saved session is not accepted at this address.")?;
     current()?;
     if !same(&string_of(&user, "Id"), &config.user_id) || user["Policy"]["IsDisabled"] == true {
         return Err("The saved account could not be verified at this address. The active server was not changed.".into());
@@ -229,6 +243,7 @@ fn validate(
         }
     }
     let mut config = config.clone();
+    config.allow_http = allowed_http_address.is_some();
     config.server = target;
     config.server_id = trusted;
     Ok(config)
@@ -259,40 +274,90 @@ pub(crate) fn address(raw: &str) -> Result<String, String> {
     Ok(url.as_str().trim_end_matches('/').to_string())
 }
 
-pub(crate) fn require_credential_transport(raw: &str) -> Result<(), String> {
+fn literal_ip(url: &ureq::RequestUrl) -> Option<std::net::IpAddr> {
+    // URL hosts enclose IPv6 in brackets. Never resolve hostnames to grant HTTP.
+    url.as_url().host_str().and_then(|host| {
+        host.trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .ok()
+    })
+}
+
+fn private_http(url: &ureq::RequestUrl) -> bool {
+    url.as_url().scheme() == "http"
+        && literal_ip(url).is_some_and(|ip| match ip {
+            std::net::IpAddr::V4(ip) => {
+                let [first, second, ..] = ip.octets();
+                ip.is_private() || (first == 100 && (64..=127).contains(&second))
+            }
+            std::net::IpAddr::V6(ip) => ip.is_unique_local(),
+        })
+}
+
+pub(crate) fn require_credential_transport(
+    raw: &str,
+    allowed_http_address: Option<&str>,
+) -> Result<(), String> {
     let parsed = ureq::get(raw)
         .request_url()
         .map_err(|_| "Enter a valid Jellyfin server address.")?;
     let url = parsed.as_url();
-    let loopback = url.host_str().is_some_and(|host| {
-        // URL hosts enclose IPv6 in brackets. Require an IP literal rather
-        // than trusting DNS to resolve a hostname to a loopback address.
-        host.trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
-    });
-    if url.host_str().is_some() && (url.scheme() == "https" || (url.scheme() == "http" && loopback))
-    {
+    if url.host_str().is_some() && url.scheme() == "https" {
         return Ok(());
     }
-    Err("Use HTTPS for Jellyfin on another machine. HTTP is allowed only at a loopback IP such as 127.0.0.1 or [::1].".into())
+    if url.scheme() == "http" && literal_ip(&parsed).is_some_and(|ip| ip.is_loopback()) {
+        return Ok(());
+    }
+    if private_http(&parsed) {
+        // The exception is for one saved address, including its port and base
+        // path, never for a different host, port, or alias.
+        if allowed_http_address.is_some_and(|base| {
+            raw.strip_prefix(base)
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/'))
+        }) {
+            return Ok(());
+        }
+        return Err("Use HTTPS, or enable Allow HTTP for this address under Server → Manage servers before signing in.".into());
+    }
+    Err("Use HTTPS for Jellyfin. Plain HTTP is only supported for loopback IPs or explicitly enabled private IP addresses.".into())
 }
 
-pub(crate) fn credential_address(raw: &str) -> Result<String, String> {
+pub(crate) fn credential_address(raw: &str, allow_http: bool) -> Result<String, String> {
     let address = address(raw)?;
-    require_credential_transport(&address)?;
+    if allow_http {
+        let parsed = ureq::get(&address)
+            .request_url()
+            .map_err(|_| "Enter a valid Jellyfin server address.")?;
+        if !private_http(&parsed) {
+            return Err(
+                "Allow HTTP is only available for literal private or Tailscale IP addresses."
+                    .into(),
+            );
+        }
+    }
+    require_credential_transport(&address, allow_http.then_some(address.as_str()))?;
     Ok(address)
 }
 
-pub(crate) fn get(url: &str, token: Option<&str>) -> Result<Value, String> {
-    get_json(url, token, false)?
-        .ok_or_else(|| "Your saved session is not accepted at this address.".into())
+pub(crate) fn get(url: &str, state: &State) -> Result<Value, String> {
+    get_json(
+        url,
+        state.token.as_deref(),
+        state.config.allowed_http_address(),
+        false,
+    )?
+    .ok_or_else(|| "Your saved session is not accepted at this address.".into())
 }
-fn get_json(url: &str, token: Option<&str>, allow_expired: bool) -> Result<Option<Value>, String> {
+fn get_json(
+    url: &str,
+    token: Option<&str>,
+    allowed_http_address: Option<&str>,
+    allow_expired: bool,
+) -> Result<Option<Value>, String> {
     // Do not forward authentication across HTTP redirects.
     if token.is_some() {
-        require_credential_transport(url)?;
+        require_credential_transport(url, allowed_http_address)?;
     }
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
@@ -331,7 +396,8 @@ fn get_json(url: &str, token: Option<&str>, allow_expired: bool) -> Result<Optio
         .map_err(|_| "That address did not return a valid Jellyfin response.".into())
 }
 pub(crate) fn identity(server: &str) -> Result<String, String> {
-    let value = get(&format!("{server}/System/Info/Public"), None)?;
+    let value = get_json(&format!("{server}/System/Info/Public"), None, None, false)?
+        .ok_or("Could not read the public server identity.")?;
     let id = string_of(&value, "Id");
     if !crate::media::valid_id(&id) {
         return Err("That address did not return a valid Jellyfin server identity.".into());
@@ -360,8 +426,8 @@ pub fn request(state: &mut State, params: &Value) -> Result<Value, String> {
                     "Edit the saved server from the server list to change its address.".into(),
                 );
             }
-            let local = credential_address(&string_of(params, "local"))?;
-            let remote = credential_address(&string_of(params, "remote"))?;
+            let local = credential_address(&string_of(params, "local"), false)?;
+            let remote = credential_address(&string_of(params, "remote"), false)?;
             state.switching.invalidate();
             let mut config = state.config.clone();
             config.server_id = trusted_id(&config)?;
@@ -468,7 +534,7 @@ mod tests {
             "http://127.0.0.2:8096",
             "http://[::1]:8096",
         ] {
-            assert!(credential_address(safe).is_ok(), "{safe}");
+            assert!(credential_address(safe, false).is_ok(), "{safe}");
         }
         for insecure in [
             "http://192.0.2.1:8096",
@@ -477,9 +543,41 @@ mod tests {
             "http://127.0.0.1.example.invalid:8096",
             "http://[fe80::1]:8096",
         ] {
-            assert!(credential_address(insecure).is_err(), "{insecure}");
-            let error = get(insecure, Some("synthetic-token")).unwrap_err();
+            assert!(credential_address(insecure, false).is_err(), "{insecure}");
+            let error = get_json(insecure, Some("synthetic-token"), None, false).unwrap_err();
             assert!(error.starts_with("Use HTTPS"), "{error}");
+        }
+    }
+
+    #[test]
+    fn opting_in_is_limited_to_one_private_address() {
+        let address = "http://192.168.10.20:8096/jellyfin";
+        assert!(credential_address(address, false).is_err());
+        assert!(credential_address(address, true).is_ok());
+        assert!(
+            require_credential_transport(&format!("{address}/Users/Me?test=1"), Some(address))
+                .is_ok()
+        );
+        for different in [
+            "http://192.168.10.21:8096/jellyfin/Users/Me",
+            "http://192.168.10.20:8097/jellyfin/Users/Me",
+            "http://192.168.10.20:8096/jellyfin-other/Users/Me",
+        ] {
+            assert!(require_credential_transport(different, Some(address)).is_err());
+        }
+        for private in ["http://100.64.10.20:8096", "http://[fd00::1]:8096"] {
+            assert!(credential_address(private, true).is_ok(), "{private}");
+        }
+        for unsupported in [
+            "http://8.8.8.8:8096",
+            "http://jellyfin.example.invalid:8096",
+            "http://[fe80::1]:8096",
+            "https://jellyfin.example.invalid",
+        ] {
+            assert!(
+                credential_address(unsupported, true).is_err(),
+                "{unsupported}"
+            );
         }
     }
 

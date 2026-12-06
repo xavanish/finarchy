@@ -126,6 +126,8 @@ struct Config {
     remote_server: String,
     server_id: String,
     device_id: String,
+    // Loaded from the matching saved connection, never from config.json.
+    allow_http: bool,
 }
 
 impl Config {
@@ -144,6 +146,7 @@ impl Config {
             remote_server: string_of(&value, "remoteServer"),
             server_id: string_of(&value, "serverId"),
             device_id: string_of(&value, "deviceId"),
+            allow_http: false,
         }
     }
 
@@ -186,6 +189,10 @@ impl Config {
             let _ = std::fs::remove_file(temp);
         }
         result
+    }
+
+    fn allowed_http_address(&self) -> Option<&str> {
+        self.allow_http.then_some(self.server.as_str())
     }
 }
 
@@ -359,8 +366,13 @@ fn http_get(url: &str, token: &str) -> Result<Value, String> {
         .map_err(|e| format!("bad response: {e}"))
 }
 
-fn http_post(url: &str, body: &Value, device_id: &str) -> Result<Value, String> {
-    servers::require_credential_transport(url)?;
+fn http_post(
+    url: &str,
+    body: &Value,
+    device_id: &str,
+    allowed_http_address: Option<&str>,
+) -> Result<Value, String> {
+    servers::require_credential_transport(url, allowed_http_address)?;
     // Jellyfin 12 no longer accepts the legacy `X-Emby-Authorization` header on
     // this endpoint; it answers 400 "Error processing request". `Authorization`
     // with the MediaBrowser scheme works on 10.9 and newer.
@@ -483,7 +495,7 @@ fn status(state: &State) -> Value {
     let connection_error = if state.config.server.is_empty() {
         None
     } else {
-        servers::credential_address(&state.config.server).err()
+        servers::credential_address(&state.config.server, state.config.allow_http).err()
     }
     .or_else(|| saved_connections.as_ref().err().cloned());
     json!({
@@ -508,7 +520,7 @@ fn status(state: &State) -> Value {
 
 fn login(state: &mut State, params: &Value) -> Result<Value, String> {
     state.switching.invalidate();
-    let server = servers::credential_address(&normalize_server(&string_of(params, "server"))?)?;
+    let server = servers::address(&normalize_server(&string_of(params, "server"))?)?;
     let selected = string_of(params, "connectionId");
     let selected = if selected.is_empty() {
         state
@@ -519,6 +531,11 @@ fn login(state: &mut State, params: &Value) -> Result<Value, String> {
         &selected
     };
     let (mut entry, temporary) = connections::prepare_login(state, &server, selected)?;
+    let allowed_http_address = (!temporary)
+        .then(|| entry.config.allowed_http_address())
+        .flatten();
+    servers::require_credential_transport(&server, allowed_http_address)?;
+    let allow_http = allowed_http_address.is_some();
     let revision = connections::revision(state)?;
     let temporary_reporter = state
         .temporary_reporters
@@ -553,7 +570,7 @@ fn login(state: &mut State, params: &Value) -> Result<Value, String> {
 
     let url = format!("{server}/Users/AuthenticateByName");
     let body = json!({"Username": user, "Pw": password});
-    let response = http_post(&url, &body, &device_id)?;
+    let response = http_post(&url, &body, &device_id, allowed_http_address)?;
 
     let token = string_of(&response, "AccessToken");
     if !valid_token(&token) {
@@ -588,6 +605,7 @@ fn login(state: &mut State, params: &Value) -> Result<Value, String> {
         user_name,
         server_id: observed_server_id,
         device_id,
+        allow_http,
         ..Config::default()
     };
     entry.config = next.clone();
@@ -1058,7 +1076,7 @@ fn playback_segments(state: &State, params: &Value) -> Result<Value, String> {
         .ok_or("Playback session has changed.")?;
     let segments = servers::get(
         &format!("{}/MediaSegments/{}", state.config.server, active.item_id),
-        state.token.as_deref(),
+        state,
     )?;
     let markers: Vec<Value> = segments["Items"]
         .as_array()
@@ -1147,9 +1165,8 @@ fn stop(state: &mut State) -> Value {
 // ---------------------------------------------------------------- main
 
 fn main() {
-    let config = Config::load();
-    let token = servers::credential_address(&config.server)
-        .and_then(|_| connections::active_scope(&config))
+    let mut config = Config::load();
+    let token = connections::startup_scope(&mut config)
         .ok()
         .and_then(|scope| load_token(&scope));
     let reporter = Arc::new(playback::Reporter::new(&config, token.as_deref()));
