@@ -707,6 +707,16 @@ Item {
       Component {
         id: login
         Item {
+          id: loginScreen
+          readonly property string normalizedAddress: serverField.text.trim().replace(/\/+$/, "")
+          readonly property string comparableAddress: loginScreen.normalizedAddress.toLowerCase()
+          readonly property var savedAddress: root.service
+            ? (root.service.connectionEntries || []).find(function (entry) { return String(entry.url).toLowerCase().replace(/\/+$/, "") === loginScreen.comparableAddress })
+            : null
+          readonly property bool usesHttp: loginScreen.comparableAddress.startsWith("http://")
+          readonly property bool addressPermitted: !!loginScreen.savedAddress && loginScreen.savedAddress.allowHttp === true
+          readonly property bool needsHttpConsent: loginScreen.usesHttp && !loginScreen.addressPermitted
+
           Component.onCompleted: {
             if (root.service) {
               if (serverField.text === "") serverField.text = String(root.service.server || "")
@@ -744,6 +754,7 @@ Item {
               text: root.service ? root.service.server : ""
               placeholderText: "https://jellyfin.example.com"
               onAccepted: userField.forceActiveFocus()
+              onTextChanged: allowHttp.checked = false
             }
 
             TextField {
@@ -764,6 +775,18 @@ Item {
               onAccepted: signIn()
             }
 
+            LocalHttpConsent {
+              id: allowHttp
+              objectName: "finarchyLoginHttpConsent"
+              width: parent.width
+              visible: loginScreen.needsHttpConsent
+              address: serverField.text
+              surfaceColor: Commons.Color.background
+              textColor: Commons.Color.foreground
+              mutedColor: Commons.Color.muted
+              warningColor: Commons.Color.urgent
+            }
+
             Connections {
               target: root.service
               function onServerChanged() {
@@ -778,29 +801,57 @@ Item {
             }
 
             Button {
-              text: root.service && root.service.loading ? "Signing in…" : "Sign in"
+              objectName: "finarchyLoginSignIn"
+              text: root.service && root.service.loading
+                ? "Signing in…"
+                : (loginScreen.needsHttpConsent && allowHttp.checked ? qsTr("Allow HTTP and sign in") : qsTr("Sign in"))
+              enabled: !(root.service && root.service.loading) && (!loginScreen.needsHttpConsent || allowHttp.checked)
               bordered: true
               onClicked: signIn()
-            }
-            Button {
-              objectName: "finarchySetupLocalHttpButton"
-              visible: serverField.text.trim().toLowerCase().startsWith("http://")
-              enabled: !!root.service && !root.service.loading && !root.service.serverBusy
-              text: qsTr("Set up local HTTP…")
-              onClicked: serverMenu.configure(serverField.text.trim().replace(/\/+$/, ""))
             }
           }
 
           function signIn() {
             if (!root.service) return
             if (root.service.loading) return
+            if (loginScreen.needsHttpConsent && !allowHttp.checked) return
             root.loginFailed = false
             root.loginError = ""
-            root.service.login(serverField.text, userField.text, passwordField.text,
-              function (ok, error) {
-                if (ok) return
-                root.showLoginFailure(error)
+            var address = loginScreen.normalizedAddress
+            function submit() {
+              root.service.login(address, userField.text, passwordField.text,
+                function (ok, error) {
+                  if (ok) return
+                  root.showLoginFailure(error)
+                })
+            }
+            if (!loginScreen.needsHttpConsent) {
+              submit()
+              return
+            }
+            // One explicit consent covers the save and the sign-in. The saved
+            // entry must exist first so the backend can verify the address.
+            var saved = loginScreen.savedAddress
+            if (saved) {
+              root.service.connectionRequest("edit", {
+                id: saved.id,
+                expectedName: saved.name,
+                expectedUrl: saved.url,
+                expectedAllowHttp: saved.allowHttp === true,
+                name: saved.name,
+                url: address,
+                allowHttp: true
+              }, function (ok) {
+                if (!ok) { root.showLoginFailure(root.service.serverError); return }
+                submit()
               })
+              return
+            }
+            var host = address.replace(/^[a-z]+:\/\//i, "").split("/")[0]
+            root.service.connectionRequest("add", { name: host, url: address, allowHttp: true }, function (ok) {
+              if (!ok) { root.showLoginFailure(root.service.serverError); return }
+              submit()
+            })
           }
         }
       }

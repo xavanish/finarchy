@@ -40,10 +40,12 @@ Column {
   }
   DetailText {
     width: parent.width
-    visible: optIn.checked || (!root.usesHttp && !root.normalizedAddress.startsWith("https://"))
+    visible: optIn.checked || !root.normalizedAddress.startsWith("https://")
     color: optIn.checked ? root.warningColor : root.mutedColor
     text: optIn.checked
       ? qsTr("HTTP does not protect your Jellyfin password or session on the network. Only enable this for a private IP you trust. HTTPS is recommended.")
-      : qsTr("For a private HTTP server, enter the full address, such as http://192.168.1.10:8096.")
+      : root.usesHttp
+        ? qsTr("This server uses unencrypted HTTP. Allow it to continue.")
+        : qsTr("For a private HTTP server, enter the full address, such as http://192.168.1.10:8096.")
   }
 }

@@ -14,7 +14,6 @@ Controls.Menu {
   readonly property var addressDialog: editor
   property var removal: null
   property var editing: null
-  property string signInSetupAddress: ""
   readonly property var editDialog: editEntry
   implicitWidth: Style.space(320)
   palette.window: Commons.Color.popups.background
@@ -22,30 +21,7 @@ Controls.Menu {
   background: Rectangle {color:Commons.Color.popups.background;border.color:Commons.Color.muted;radius:Style.cornerRadius}
   function dismiss(){close();editor.close();confirmRemoval.close();editEntry.close();removal=null;editing=null}
   function edit(entry){editing=Object.assign({},entry);editName.text=entry.name;editUrl.text=entry.url;editHttp.checked=entry.allowHttp===true;service.serverError="";editEntry.open()}
-  function configure(httpAddress) {
-    service.serverError = ""
-    addHttp.checked = false
-    signInSetupAddress = httpAddress || ""
-    if (httpAddress) {
-      var saved = entries.find(entry => entry.url === httpAddress)
-      if (saved) {
-        if (saved.allowHttp === true) serverSelected(saved.id)
-        else edit(saved)
-        return
-      }
-      urlInput.text = httpAddress
-    }
-    editor.open()
-    service.connectionRequest("list", {})
-  }
-  function finishHttpSetup(address) {
-    if (address.trim().replace(/\/+$/, "") !== signInSetupAddress) return
-    var entry = entries.find(row => row.url === signInSetupAddress && row.allowHttp === true)
-    if (!entry) return
-    signInSetupAddress = ""
-    editor.close()
-    serverSelected(entry.id)
-  }
+  function configure(){service.serverError="";addHttp.checked=false;editor.open();service.connectionRequest("list",{})}
   Instantiator {
     model: root.entries
     delegate: Controls.MenuItem {
@@ -124,15 +100,7 @@ Controls.Menu {
         Controls.Button {
           objectName:"finarchyAddServer";text:root.service.serverBusy?qsTr("Saving…"):qsTr("Add server")
           enabled:root.entries.length<5&&!root.service.serverBusy&&nameInput.text.trim()!==""&&urlInput.text.trim()!==""
-          onClicked: {
-            var address = urlInput.text
-            root.service.connectionRequest("add", {name:nameInput.text,url:address,allowHttp:addHttp.checked}, function(ok) {
-              if (!ok) return
-              nameInput.clear()
-              urlInput.clear()
-              root.finishHttpSetup(address)
-            })
-          }
+          onClicked:root.service.connectionRequest("add",{name:nameInput.text,url:urlInput.text,allowHttp:addHttp.checked},function(ok){if(ok){nameInput.clear();urlInput.clear()}})
         }
         Controls.Button{text:qsTr("Done");enabled:!root.service.serverBusy;onClicked:editor.close()}
       }
@@ -166,15 +134,7 @@ Controls.Menu {
         Controls.Button {
           objectName:"finarchySaveServerEdit";text:qsTr("Save changes")
           enabled:!root.service.serverBusy&&editName.text.trim()!==""&&editUrl.text.trim()!==""&&!!root.editing&&(editName.text!==root.editing.name||editUrl.text!==root.editing.url||editHttp.checked!==(root.editing.allowHttp===true))
-          onClicked: {
-            var address = editUrl.text
-            root.service.connectionRequest("edit", {id:root.editing.id,expectedName:root.editing.name,expectedUrl:root.editing.url,expectedAllowHttp:root.editing.allowHttp===true,name:editName.text,url:address,allowHttp:editHttp.checked}, function(ok) {
-              if (!ok) return
-              editEntry.close()
-              root.editing = null
-              root.finishHttpSetup(address)
-            })
-          }
+          onClicked:root.service.connectionRequest("edit",{id:root.editing.id,expectedName:root.editing.name,expectedUrl:root.editing.url,expectedAllowHttp:root.editing.allowHttp===true,name:editName.text,url:editUrl.text,allowHttp:editHttp.checked},function(ok){if(ok){editEntry.close();root.editing=null}})
         }
         Controls.Button{text:qsTr("Cancel");enabled:!root.service.serverBusy;onClicked:editEntry.close()}
       }

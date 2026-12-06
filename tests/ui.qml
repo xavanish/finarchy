@@ -463,6 +463,8 @@ ShellRoot {
     function selectConnection(id){connectionEntries=connectionEntries.map(function(e){if(e.id===id)server=e.url;return Object.assign({},e,{active:e.id===id})})}
     property var connectionRequests: []
     function connectionRequest(action,params,callback){connectionRequests=connectionRequests.concat([{action:action,params:params}]);if(callback)callback(true)}
+    property var loginRequests: []
+    function login(server,user,password,callback){loginRequests=loginRequests.concat([{server:server,user:user}]);if(callback)callback(true,"")}
     property bool serverBusy: false
     property bool serverSwitching: false
     function cancelServerSwitch(){serverBusy=false;serverSwitching=false}
@@ -2253,9 +2255,32 @@ ShellRoot {
         var viewport=app.data[0].contentItem.children[0]
         harness.verify(harness.find(viewport,x=>x.objectName==="finarchyLoginServer").text===fake.server,"signed-out saved-server selection prefills its address")
         harness.find(viewport,x=>x.objectName==="finarchyLoginPassword").text="synthetic typed password"
-        fake.server="https://selected-two.example.invalid";fake.userName="Viewer two"
+        var savedEntries=fake.connectionEntries
+        fake.connectionEntries=[];fake.loginRequests=[]
+        var server=harness.find(viewport,x=>x.objectName==="finarchyLoginServer")
+        server.text="http://192.168.1.193:8096"
+        var consent=harness.find(viewport,x=>x.objectName==="finarchyAllowLocalHttp")
+        var signIn=harness.find(viewport,x=>x.objectName==="finarchyLoginSignIn")
+        harness.verify(consent!==null&&consent.visible&&consent.enabled&&!consent.checked,"an unsaved private HTTP address asks for consent on the sign-in form itself")
+        harness.verify(!signIn.enabled,"sign-in waits for explicit HTTP consent")
+        consent.checked=true
+        harness.verify(signIn.enabled&&signIn.text.indexOf("Allow HTTP")===0,"one consent unlocks a single allow-and-sign-in action")
+        harness.captureItem(viewport,"login-http-consent")
+        server.text="http://192.168.1.194:8096"
+        harness.verify(!consent.checked&&!signIn.enabled,"editing the address requires fresh consent")
+        server.text="http://192.168.1.193:8096"
+        consent.checked=true
+        signIn.clicked()
+        var add=fake.connectionRequests.slice(-1)[0]
+        harness.verify(add.action==="add"&&add.params.url==="http://192.168.1.193:8096"&&add.params.allowHttp===true,"consented sign-in saves the private address with explicit HTTP permission")
+        harness.verify(fake.loginRequests.length===1&&fake.loginRequests[0].server==="http://192.168.1.193:8096","consented sign-in continues to the same address in one step")
+        fake.connectionEntries=[{id:"lan",name:"192.168.1.193:8096",url:"http://192.168.1.193:8096",allowHttp:true,active:false}]
+        harness.verify(!consent.visible&&signIn.enabled&&signIn.text==="Sign in","a saved permitted address signs in without asking again")
+        fake.connectionEntries=savedEntries
+        harness.captureItem(viewport,"login-http-consent")
       }else if(step===107){
         var viewport=app.data[0].contentItem.children[0]
+        fake.server="https://selected-two.example.invalid";fake.userName="Viewer two"
         harness.verify(harness.find(viewport,x=>x.objectName==="finarchyLoginServer").text===fake.server&&harness.find(viewport,x=>x.objectName==="finarchyLoginUser").text==="Viewer two","changing an unsigned server updates both sign-in defaults")
         harness.verify(harness.find(viewport,x=>x.objectName==="finarchyLoginPassword").text==="","switching unsigned servers never carries a typed password across")
         app.close()
