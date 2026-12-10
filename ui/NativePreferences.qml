@@ -72,7 +72,7 @@ Column {
   HomeOrder {
     id:homeOrder
     visible:root.section===5&&root.canEdit
-    width:root.width
+    width:fields.columnWidth
     original:root.original
   }
   Rectangle {

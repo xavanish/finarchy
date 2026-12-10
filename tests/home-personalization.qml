@@ -51,8 +51,18 @@ ShellRoot {
        test.verify(!first.visible&&!test.find(home,"finarchyHomeCategory_nextUp").visible,"each row can be hidden without disturbing the order")
        state.clientSettings=Object.assign({},state.clientSettings,{showContinue:false})
        test.verify(!test.find(continueRow,"finarchyResumeCard").visible,"hiding Continue Watching also hides the Resume card")
-      state.profileData={clientSettings:test.settings,clientSettingsFields:[]}
-      var editor=test.find(preferences,"finarchyHomeOrder")
+       state.profileData={clientSettings:test.settings,clientSettingsFields:[
+         {section:5,key:"showLibraries",kind:"boolean",label:"Show My libraries"},
+         {section:5,key:"showContinue",kind:"boolean",label:"Show Continue watching"}
+       ]}
+       var editor=test.find(preferences,"finarchyHomeOrder")
+       var fieldGrid=test.find(preferences,"finarchySettingsFieldGrid")
+       test.verify(fieldGrid.columns===2&&editor.width===fieldGrid.columnWidth&&editor.width<preferences.width/2,
+         "row order aligns with one toggle column on a wide page")
+       preferences.width=380
+       test.verify(fieldGrid.columns===1&&editor.width===preferences.width,
+         "row order uses the full toggle column on a narrow page")
+       preferences.width=850
       var before=state.calls.length
       test.find(editor,"homeMoveUp_favorites").clicked()
       test.verify(editor.dirty&&preferences.dirty&&preferences.changes().homeOrder.indexOf("favorites")===4,"Move up produces an unsaved ordered draft")

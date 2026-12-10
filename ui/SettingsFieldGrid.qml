@@ -9,6 +9,7 @@ Item {
   required property var values
   readonly property int count: fields.count
   readonly property int columns: width >= Style.space(740) ? 2 : 1
+  readonly property real columnWidth: (layout.width - (columns - 1) * layout.columnSpacing) / columns
   signal fieldChanged()
   implicitHeight: layout.implicitHeight
   visible: count > 0
