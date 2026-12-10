@@ -12,3 +12,10 @@ docker compose --env-file /path/to/disposable-lab/lab.env -f tests/lab/compose.y
 For the run scripts, use the expected lab root (`~/.local/share/finarchy-validation-lab`), a private `.finarchy-lab` marker with `{"project":"finarchy-validation-lab"}`, and disposable `admin` and `viewer` credentials. `credentials.json` uses `url`, `serverId`, and `admin`/`viewer` objects with `userId`, `username`, `password`, and `token` as needed by each runner. The lab route must be `http://127.0.0.1:18096`; the library roots must be `/media/Movies` and `/media/Shows`. After indexing the generated library, `prepare-playback.py` adds the longer generated clip and writes the fixture IDs into the lab’s private `operations` directory.
 
 Keep the lab and its logs, identifiers, screenshots, and tokens outside Git. Run one native test at a time in a separate Finarchy profile, with no production users, media, or server configuration.
+
+Run `python3 tests/lab/run-playback.py --scenario direct-recovery --platform wayland`
+to test a stalled Direct Play response, a successful ranged reopen, a persistent
+media fault with manual Resume, and stopping or changing items during reconnect.
+The proxy only interrupts the test client's media. The read-only Jellyfin check
+verifies watch progress and session cleanup, including what happens when the
+checkpoint is earlier than the server's resume threshold.

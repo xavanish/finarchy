@@ -81,7 +81,7 @@ Rectangle {
   property real nextUpInset: 0
   readonly property var markers: service.playbackMarkers || []
   readonly property var skippableMarker: {
-    if (!media.seekable || !hasPlayed || !resumeApplied || pausePriming || ending) return null
+    if (!media.seekable || !hasPlayed || !resumeApplied || pausePriming || ending || reconnecting) return null
     return markers.find(marker => (marker.type === "Intro" || marker.type === "Recap")
       && marker.startMs <= media.position && media.position < marker.endMs && marker.endMs < durationMs) || null
   }
@@ -97,7 +97,7 @@ Rectangle {
     forceActiveFocus()
   }
   function updateNextUpPreview() {
-    if(!session || session.type!=="Episode" || !session.seriesId || !resumeApplied || !hasPlayed || ending || durationMs<=0 || (session.startPaused===true && !restorePauseSettled))return
+    if(!session || session.type!=="Episode" || !session.seriesId || !resumeApplied || !hasPlayed || ending || reconnecting || durationMs<=0 || (session.startPaused===true && !restorePauseSettled))return
     if (media.position >= nextUpStartMs && media.position < durationMs && media.playbackState === MediaPlayer.PlayingState)
       service.prepareNextUp(session, root.sample())
     else if (media.position < nextUpStartMs && service.nextUpOpen && service._nextUpContext
@@ -115,6 +115,7 @@ Rectangle {
   property string audioError: ""
   property bool audioInitialized: false
   property int selectedAudio: -1
+  property int requestedAudio: -1
   readonly property double durationMs:media.duration>0?media.duration:((session || {}).durationMs || 0)
   function syncAudio() {
     if(session&&session.playMethod==="Transcode"){selectedAudio=session.selectedAudioIndex===undefined?-1:session.selectedAudioIndex;return}
@@ -123,22 +124,23 @@ Rectangle {
     selectedAudio=track?track.index:-1
   }
   function selectAudio(index) {
+    if (reconnecting) return
     revealControls()
     var track=((session || {}).audioTracks || []).find(t=>t.index===index)
     if(track && track.available!==false && session && session.playMethod==="Transcode"){audioError="";service.changePlaybackOptions(session.quality || "direct",index,sample());return}
     if(!track || track.available===false || track.nativeIndex<0 || track.nativeIndex>=media.audioTracks.length){audioError=qsTr("This audio track is not available in the current stream.");return}
-    audioError="";media.activeAudioTrack=track.nativeIndex;root.syncAudio();audioReport.restart()
+    audioError="";requestedAudio=index;media.activeAudioTrack=track.nativeIndex;root.syncAudio();audioReport.restart()
     root.forceActiveFocus()
   }
-  function initializeAudio() {
-    if(audioInitialized || !media.audioTracks.length)return
+  function initializeAudio(reapply) {
+    if((audioInitialized && reapply !== true) || !media.audioTracks.length)return
     audioInitialized=true
-    root.syncAudio()
-    if(session && session.playMethod==="Transcode")return
-    if(session && session.defaultAudioIndex!==undefined && session.defaultAudioIndex!==null){
-      var track=(session.audioTracks || []).find(t=>t.index===session.defaultAudioIndex && t.available!==false && t.nativeIndex>=0 && t.nativeIndex<media.audioTracks.length)
-      if(track)media.activeAudioTrack=track.nativeIndex
+    if(session && session.playMethod !== "Transcode"){
+      var index = reconnecting ? reconnectSample.audioIndex : session.defaultAudioIndex
+      var track=(session.audioTracks || []).find(t=>t.index===index && t.available!==false && t.nativeIndex>=0 && t.nativeIndex<media.audioTracks.length)
+      if(track && media.activeAudioTrack !== track.nativeIndex)media.activeAudioTrack=track.nativeIndex
     }
+    root.syncAudio()
   }
   Timer{id:audioReport;interval:200;onTriggered:root.report("progress")}
   property int subtitleGeneration: 0
@@ -151,6 +153,7 @@ Rectangle {
   focus: true
 
   function sample() {
+    if (reconnecting) return reconnectSample
     return {playSessionId: root.session ? root.session.playSessionId : "",
       positionMs: Math.round(ending ? Math.max(lastPosition,durationMs) : media.playbackState === MediaPlayer.StoppedState ? lastPosition : media.position),
       durationMs: Math.round(durationMs), paused: media.playbackState !== MediaPlayer.PlayingState,
@@ -177,11 +180,18 @@ Rectangle {
     if(root.session)root.service.updatePlayback(root.sample())
     root.forceActiveFocus()
   }
-  function report(action) { if(reported && root.session) root.service.reportPlayback(action,sample()) }
+  function report(action) {
+    if (reported && session && !reconnecting && !(action !== "start" && directSeekTarget >= 0 && wantsPlayback))
+      service.reportPlayback(action, sample())
+  }
   function beginPlayback() {
     if(!resumeApplied || hasPlayed) return
     if(resumeTarget > 0 && !media.seekable) return
-    if(resumeTarget > 0) media.setPosition(resumeTarget)
+    if(resumeTarget > 0) {
+      if (directHttp) directSeekTarget = resumeTarget
+      media.setPosition(resumeTarget)
+    }
+    wantsPlayback = true
     media.play()
     if(root.pausePriming)pauseFrameDeadline.restart()
   }
@@ -198,6 +208,7 @@ Rectangle {
   }
   Timer{id:restorePause;interval:0;onTriggered:{
     if(!root.pausePriming)return
+    root.wantsPlayback = false
     media.pause()
     // HLS may deliver its first frame at the next segment boundary. Restore the
     // requested timeline after priming, rather than saving that warm-up advance.
@@ -210,7 +221,7 @@ Rectangle {
     root.service.stop({failed:true})
   }}
   function maybeStart() {
-    if(progressEnabled && !reported && hasPlayed && resumeApplied && !pausePriming && !ending && (resumeTarget === 0 || media.position >= resumeTarget-250)) {
+    if(progressEnabled && !reported && hasPlayed && resumeApplied && !pausePriming && !ending && !reconnecting && (resumeTarget === 0 || media.position >= resumeTarget-250)) {
       reported=true
       report("start")
     }
@@ -232,15 +243,112 @@ Rectangle {
     onRunningChanged: if(!running)root.resetStreamProgress()
     onTriggered: root.observeStreamProgress(media.position)
   }
+
+  readonly property bool directHttp: !!session && session.playMethod === "DirectPlay"
+    && /^https?:\/\//i.test(String(session.url))
+  property bool wantsPlayback: false
+  property bool stopping: false
+  property double directPosition: -1
+  property double directSeekTarget: -1
+  property double directProgressAt: 0
+  property var reconnectSample: null
+  readonly property bool reconnecting: reconnectSample !== null
+  property bool reopenAttempted: false
+  property bool sourceCleared: false
+  readonly property bool directPlaybackEstablished: directHttp && directPosition > 0
+  readonly property bool watchDirectProgress: directPlaybackEstablished
+    && wantsPlayback && !pausePriming && !ending && !reconnecting && !stopping
+    && media.playbackState === MediaPlayer.PlayingState
+
+  function observeDirectPosition(position) {
+    if (!directHttp || !hasPlayed || !wantsPlayback || pausePriming || ending || stopping
+        || reopenSource.running || sourceCleared
+        || media.playbackState !== MediaPlayer.PlayingState || media.mediaStatus === MediaPlayer.EndOfMedia
+        || position <= 0 || (durationMs > 0 && position >= durationMs)) return
+    // Ignore both the optimistic seek notification and late ticks from the old
+    // timeline. Recovery must start from a position the new clock reached.
+    if (directSeekTarget >= 0) {
+      if (position < directSeekTarget + 250 || position > directSeekTarget + 3000) return
+      directSeekTarget = -1
+    } else if (position <= directPosition) return
+    directPosition = position
+    directProgressAt = Date.now()
+    if (reconnecting) {
+      // Some Qt backends reset the active audio track when the seek starts.
+      initializeAudio(true)
+      reconnectDeadline.stop()
+      reconnectSample = null
+      report("progress")
+    }
+  }
+
+  function interruptedDirectPlayback() {
+    if (stopping || sourceCleared || ending || reopenSource.running) return
+    var checkpoint = reconnecting ? reconnectSample : Object.assign(sample(), {
+      positionMs: directPosition,
+      audioIndex: requestedAudio >= 0 ? requestedAudio : (selectedAudio >= 0 ? selectedAudio : session.defaultAudioIndex)
+    })
+    if (reopenAttempted || !wantsPlayback) {
+      service.failDirectPlayback(checkpoint)
+      return
+    }
+    // Keep the Jellyfin session and its journal open while replacing only the
+    // media connection. Suppress clock samples until the resumed stream advances.
+    reopenAttempted = true
+    reconnectSample = checkpoint
+    service.cancelNextUp(false, false)
+    reopenSource.start()
+    reconnectDeadline.start()
+  }
+
+  Timer {
+    interval: 1000; repeat: true; running: root.watchDirectProgress
+    onRunningChanged: if (running) root.directProgressAt = Date.now()
+    onTriggered: if (Date.now() - root.directProgressAt >= 12000) root.interruptedDirectPlayback()
+  }
+  Timer {
+    id: reopenSource
+    interval: 100
+    onTriggered: {
+      if (root.stopping || !root.reconnecting) return
+      if (!root.sourceCleared) {
+        root.sourceCleared = true
+        root.hasPlayed = false
+        root.resumeApplied = false
+        root.audioInitialized = false
+        audioReport.stop()
+        seekReport.stop()
+        restart()
+      } else {
+        root.sourceCleared = false
+      }
+    }
+  }
+  Timer {
+    id: reconnectDeadline
+    interval: 20000
+    onTriggered: root.service.failDirectPlayback(root.reconnectSample)
+  }
+
   function seek(position) {
     root.revealControls()
-    if(!media.seekable || durationMs<=0)return
-    media.setPosition(Math.max(0,Math.min(durationMs,position)))
+    if(reconnecting || !media.seekable || durationMs<=0)return
+    var target = Math.max(0,Math.min(durationMs,position))
+    if (directHttp) {
+      directSeekTarget = target
+      directProgressAt = Date.now()
+    }
+    media.setPosition(target)
     seekReport.restart()
   }
   Connections {
     target: root.service
-    function onPlaybackStopping() {if(root.reported)root.service.updatePlayback(root.sample())}
+    function onPlaybackStopping() {
+      root.stopping = true
+      reopenSource.stop()
+      reconnectDeadline.stop()
+      if(root.reported)root.service.updatePlayback(root.sample())
+    }
   }
   Timer { interval: 250; repeat: true; running: root.progressEnabled && root.resumeApplied && !root.reported; onTriggered: root.maybeStart() }
   Timer { interval: 1000; repeat: true; running: root.reported && media.playbackState === MediaPlayer.PlayingState; onTriggered: root.report("checkpoint") }
@@ -269,8 +377,10 @@ Rectangle {
   Timer { id: volumeFeedback; interval: 1200 }
   function togglePause() {
     root.revealControls()
+    if (reconnecting) return
+    root.wantsPlayback = root.pausePriming || media.playbackState !== MediaPlayer.PlayingState
     if(root.pausePriming) {restorePause.stop();pauseFrameDeadline.stop();root.restorePauseSettled=true;media.play();root.maybeStart();return}
-    if (media.playbackState === MediaPlayer.PlayingState) media.pause()
+    if (!root.wantsPlayback) media.pause()
     else media.play()
   }
   Connections {
@@ -363,20 +473,28 @@ Rectangle {
   MediaPlayer {
     id: media
     objectName: "finarchyMediaPlayer"
-    source: root.session ? root.session.url : ""
-    audioOutput: AudioOutput { id: audio; volume: volumeSlider.value; muted: root.pausePriming || root.userMuted }
+    source: root.session && !root.sourceCleared ? root.session.url : ""
+    audioOutput: AudioOutput { id: audio; volume: volumeSlider.value; muted: root.pausePriming || root.reconnecting || root.userMuted }
     videoOutput: video
     autoPlay: false
     activeSubtitleTrack: -1
     onMediaStatusChanged: {
+      if (root.stopping || root.sourceCleared) return
       if (mediaStatus === MediaPlayer.LoadedMedia && !root.resumeApplied) {
         root.resumeApplied = true
-        root.resumeTarget = root.session ? root.session.positionMs || 0 : 0
-        root.beginPlayback()
+        root.resumeTarget = root.reconnecting ? root.reconnectSample.positionMs : root.session ? root.session.positionMs || 0 : 0
         root.initializeAudio()
-        root.selectSubtitle(root.session && root.session.selectedSubtitle !== undefined ? root.session.selectedSubtitle : -1)
+        root.selectSubtitle(root.reconnecting ? root.reconnectSample.subtitleIndex
+          : root.session && root.session.selectedSubtitle !== undefined ? root.session.selectedSubtitle : -1)
+        root.beginPlayback()
       }
       if (mediaStatus === MediaPlayer.EndOfMedia) {
+        var knownPosition = root.directSeekTarget >= 0 ? root.directSeekTarget : root.directPosition
+        if (root.reconnecting || (root.directPlaybackEstablished
+            && root.durationMs > 0 && knownPosition < root.durationMs - 2000)) {
+          root.interruptedDirectPlayback()
+          return
+        }
         root.ending=true
         if(root.progressEnabled && !root.reported && root.hasPlayed) {root.reported=true;root.report("start")}
         root.service.stop({ended:true})
@@ -385,14 +503,41 @@ Rectangle {
     onTracksChanged:root.initializeAudio()
     onActiveTracksChanged:root.syncAudio()
     onSeekableChanged: if(root.resumeApplied) root.beginPlayback()
-    onPositionChanged: {if(playbackState !== MediaPlayer.StoppedState)root.lastPosition=position;root.updateNextUpPreview()}
+    onPositionChanged: {
+      if(playbackState !== MediaPlayer.StoppedState)root.lastPosition=position
+      root.observeDirectPosition(position)
+      root.updateNextUpPreview()
+    }
     onPlaybackStateChanged: {
       if(playbackState === MediaPlayer.PlayingState) {root.hasPlayed=true;root.maybeStart();if(root.reported)root.report("progress");root.updateNextUpPreview()}
       else if(playbackState === MediaPlayer.PausedState) root.report("progress")
     }
     onErrorOccurred: function(error, errorString) {
+      if (root.stopping || root.sourceCleared) return
+      if (root.reconnecting || (root.directPlaybackEstablished
+          && (error === MediaPlayer.NetworkError || error === MediaPlayer.ResourceError))) {
+        root.interruptedDirectPlayback()
+        return
+      }
       root.service.lastError = "Playback failed: " + errorString
       root.service.stop({failed:true})
+    }
+  }
+  Rectangle {
+    anchors.centerIn: video
+    width: reconnectLabel.implicitWidth + Style.space(32)
+    height: reconnectLabel.implicitHeight + Style.space(20)
+    color: "#dd000000"
+    radius: Style.space(8)
+    visible: root.reconnecting
+    z: 8
+    Text {
+      id: reconnectLabel
+      objectName: "finarchyReconnecting"
+      anchors.centerIn: parent
+      text: qsTr("Reconnecting…")
+      color: "white"
+      font.family: Style.fontFamily
     }
   }
   VideoOutput {
@@ -551,8 +696,8 @@ Rectangle {
       width: parent.width
       from: 0
       to: Math.max(1, root.durationMs)
-      value: media.position
-      enabled: media.seekable
+      value: root.reconnecting ? root.reconnectSample.positionMs : media.position
+      enabled: media.seekable && !root.reconnecting
       onMoved: root.seek(value)
     }
     Flow {
@@ -561,6 +706,7 @@ Rectangle {
       Button {
         Keys.onPressed: event => { root.revealControls(); event.accepted = false }
         text: !root.pausePriming && media.playbackState === MediaPlayer.PlayingState ? "Pause" : "Play"
+        enabled: !root.reconnecting
         bordered: true
         onClicked: { root.togglePause(); root.forceActiveFocus() }
       }
@@ -568,7 +714,7 @@ Rectangle {
         objectName:"finarchyRewindButton"
         text:"↶ " + root.seekBackMs/1000
         Accessible.name:qsTr("Rewind %1 seconds").arg(root.seekBackMs/1000)
-        bordered:true;enabled:media.seekable
+        bordered:true;enabled:media.seekable && !root.reconnecting
         Keys.onPressed:event=>{root.revealControls();event.accepted=false}
         onClicked:{root.seek(media.position-root.seekBackMs);root.forceActiveFocus()}
       }
@@ -576,7 +722,7 @@ Rectangle {
         objectName:"finarchyForwardButton"
         text:root.seekForwardMs/1000 + " ↷"
         Accessible.name:qsTr("Fast forward %1 seconds").arg(root.seekForwardMs/1000)
-        bordered:true;enabled:media.seekable
+        bordered:true;enabled:media.seekable && !root.reconnecting
         Keys.onPressed:event=>{root.revealControls();event.accepted=false}
         onClicked:{root.seek(media.position+root.seekForwardMs);root.forceActiveFocus()}
       }
@@ -603,7 +749,7 @@ Rectangle {
         objectName:"finarchyPlaybackTime"
         text: {
           var finish=root.finishTime(root.wallClock,media.position,root.durationMs,media.playbackRate)
-          return root.clock(media.position)+" - "+root.clock(root.durationMs)
+          return root.clock(root.reconnecting ? root.reconnectSample.positionMs : media.position)+" - "+root.clock(root.durationMs)
             +(finish ? " · "+qsTr("Ends at %1").arg(finish) : "")
         }
         textFormat:Text.PlainText
@@ -658,7 +804,7 @@ Rectangle {
         id:qualitySelector
         quality:(root.session || {}).quality || "direct"
         width:Math.min(parent.width,Style.space(360))
-        enabled:root.controlsShown
+        enabled:root.controlsShown && !root.reconnecting
         onQualityChosen:value=>{root.revealControls();if(value!==((root.session || {}).quality || "direct"))root.service.changePlaybackOptions(value,root.selectedAudio,root.sample())}
         Keys.onPressed:event=>{root.revealControls();event.accepted=false}
       }
@@ -667,6 +813,7 @@ Rectangle {
         width:Math.min(Style.space(280),parent.width)
         tracks:root.session?root.session.audioTracks || []:[]
         selectedTrack:root.selectedAudio
+        enabled: !root.reconnecting
         Keys.onPressed:event=>{root.revealControls();event.accepted=false}
         onHighlightedIndexChanged:if(popup.visible)root.revealControls()
         onChosen:trackIndex=>root.selectAudio(trackIndex)
@@ -678,6 +825,7 @@ Rectangle {
         width: Math.min(Style.space(280), parent.width)
         tracks: root.session ? root.session.subtitles || [] : []
         selectedTrack: root.selectedSubtitle
+        enabled: !root.reconnecting
         onChosen: trackIndex => { root.selectSubtitle(trackIndex); root.forceActiveFocus() }
       }
     }
@@ -697,7 +845,7 @@ Rectangle {
       objectName: "finarchyPlaybackStatus"
       width: parent.width
       wrapMode: Text.WordWrap
-      visible: root.streamStalled || media.mediaStatus === MediaPlayer.LoadingMedia || media.mediaStatus === MediaPlayer.BufferingMedia
+      visible: !root.reconnecting && (root.streamStalled || media.mediaStatus === MediaPlayer.LoadingMedia || media.mediaStatus === MediaPlayer.BufferingMedia)
       text: root.streamStalled ? qsTr("Playback stalled. Check your connection or go back and try again.") : qsTr("Loading video…")
       color: "white"
       font.family: Style.fontFamily

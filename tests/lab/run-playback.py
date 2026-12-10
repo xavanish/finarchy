@@ -16,7 +16,7 @@ import urllib.request
 REPO = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--platform", choices=["offscreen", "wayland"], default="offscreen")
-parser.add_argument("--scenario", choices=["playback", "recovery", "hls-recovery", "expired", "endurance"], default="playback")
+parser.add_argument("--scenario", choices=["playback", "recovery", "direct-recovery", "hls-recovery", "expired", "endurance"], default="playback")
 parser.add_argument("--recovery-action", choices=["retry", "discard"], default="retry")
 parser.add_argument("--lab-root", type=Path, default=Path.home() / ".local/share/finarchy-validation-lab")
 parser.add_argument("--endurance-seconds", type=int, default=1800, help="120..1800; shorter runs are smoke tests, not 30-minute evidence")
@@ -80,11 +80,12 @@ if native_before is not None:
     (work / "native-desktop-before.private.json").write_text(json.dumps(native_before))
 fault_proxy = None
 server = credentials["url"]
-if args.scenario in ("recovery", "hls-recovery"):
+direct_probe = args.scenario == "direct-recovery"
+if args.scenario in ("recovery", "direct-recovery", "hls-recovery"):
     from fault_proxy import LabFaultProxy
     control = work / "faults.json"
     control.write_text('{"rejectStop":false}\n')
-    fault_proxy = LabFaultProxy(server, control)
+    fault_proxy = LabFaultProxy(server, control, direct_probe=direct_probe)
     server = fault_proxy.address
 home = work / "home"
 home.mkdir()
@@ -103,6 +104,7 @@ env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / "config"),
        "FINARCHY_LAB_HLS_STATE": str(work / "hls-state.private.json"),
        "FINARCHY_LAB_RECOVERY_ACTION": args.recovery_action, "FINARCHY_LAB_JOURNAL_PROBE": str(REPO / "tests/lab/journal_snapshot.py"),
        "FINARCHY_LAB_ENDURANCE_QUALITY": args.endurance_quality, "FINARCHY_LAB_ENDURANCE_PROBE": str(REPO / "tests/lab/endurance_probe.py"),
+       "FINARCHY_LAB_DIRECT_PROBE": "1" if direct_probe else "0",
        "FINARCHY_LAB_SERVER": server, "FINARCHY_LAB_ENDURANCE_SECONDS": str(args.endurance_seconds), "FINARCHY_LAB_FAULTS": str(work / "faults.json"),
        "FINARCHY_LAB_OUTPUT": str(work), "FINARCHY_LAB_MOVIE": items["movieId"], "FINARCHY_LAB_EPISODE1": items["episode1"],
        "FINARCHY_LAB_EPISODE2": items["episode2"], "QT_FORCE_STDERR_LOGGING": "1",
@@ -128,7 +130,7 @@ if args.scenario == "expired":
                                                        "password": credentials["viewer"]["password"]}))
 if args.scenario == "hls-recovery":
     (work / "hls-state.private.json").write_text('{"action":"baseline","finalPosition":0}')
-if args.scenario == "endurance":
+if args.scenario == "endurance" or direct_probe:
     (work / "endurance-state.private.json").write_text('{"action":"baseline","finalPosition":0}')
 for module in ["Commons", "services"]:
     (work / module).symlink_to(Path("/usr/share/omarchy/shell") / module)
@@ -197,13 +199,20 @@ results = [json.loads(line.split("LAB_RESULT: ", 1)[1]) for line in text.splitli
 checks = [line.split("LAB_OK: ", 1)[1] for line in text.splitlines() if "LAB_OK: " in line]
 failures = [line.split("LAB_FAIL: ", 1)[1] for line in text.splitlines() if "LAB_FAIL: " in line]
 runtime_errors = sum(any(pattern in line for pattern in ["TypeError", "ReferenceError", "Binding loop", "Cannot assign", "Unable to assign", "Failed to load configuration"]) for line in text.splitlines())
-if fault_proxy and fault_proxy.rejected == 0:
+if fault_proxy and not direct_probe and fault_proxy.rejected == 0:
     failures.append("fault injection did not reject a real Stopped request")
 if args.scenario == "hls-recovery" and fault_proxy.rejected_media == 0:
     failures.append("fault injection did not reject a real native HLS media request")
+if direct_probe:
+    if not {"recover", "persistent", "cancel", "replace"} <= fault_proxy.direct_stalls or not fault_proxy.rejected_direct:
+        failures.append("proxy did not exercise each Direct Play interruption and reject its persistent retry")
+    if "recover" not in fault_proxy.direct_ranges:
+        failures.append("proxy did not serve a new nonzero byte range after interruption")
 from frame_check import generated_picture
 frame_results = {}
 frame_names = ["hls-fault-playing", "hls-fault-resumed", "hls-fault-direct"] if args.scenario == "hls-recovery" else ["expired-playing", "expired-resumed"] if args.scenario == "expired" else ["endurance-start", "endurance-end"] if args.scenario == "endurance" else (["discard-playing"] if args.recovery_action == "discard" else ["recovery-resumed"]) if args.scenario == "recovery" else ["direct-initial-paused", "hls-initial-paused-480p", "hls-initial-paused-720p", "hls-initial-paused-1080p", "hls-audio-paused"]
+if direct_probe:
+    frame_names = ["direct-reconnected"]
 # The software scene graph used offscreen does not render Qt video textures.
 # Keep its state checks, but require real rendered-pixel evidence on native Wayland.
 for name in frame_names if args.platform == "wayland" else []:
@@ -258,20 +267,29 @@ if args.scenario == "hls-recovery" and results and not results[-1]["failures"] a
     else:
         failures.append("HLS cleanup verification failed; inspect private evidence, no forced cleanup attempted")
 endurance_cleanup = {}
-if args.scenario == "endurance" and results and not results[-1]["failures"] and not failures and not runtime_errors and process.returncode == 0:
+direct_cleanup = {}
+if (args.scenario == "endurance" or direct_probe) and results and not results[-1]["failures"] and not failures and not runtime_errors and process.returncode == 0:
     state = json.loads((work / "endurance-state.private.json").read_text())
     state["action"] = "cleanup"
     (work / "endurance-state.private.json").write_text(json.dumps(state))
     cleanup = subprocess.run(["python3", str(REPO / "tests/lab/endurance_probe.py")], env=env, capture_output=True, text=True, timeout=60)
-    (work / "endurance-cleanup.private.log").write_text(cleanup.stdout + cleanup.stderr)
+    cleanup_log = "direct-cleanup.private.log" if direct_probe else "endurance-cleanup.private.log"
+    (work / cleanup_log).write_text(cleanup.stdout + cleanup.stderr)
     if cleanup.returncode == 0:
-        endurance_cleanup = json.loads(cleanup.stdout)
-        checks.append("post-exit endurance own-session, final-save, journal and observed-encoder verification")
+        if direct_probe:
+            direct_cleanup = json.loads(cleanup.stdout)
+            checks.append("post-exit Direct Play session, final server position and empty journal verified")
+        else:
+            endurance_cleanup = json.loads(cleanup.stdout)
+            checks.append("post-exit endurance own-session, final-save, journal and observed-encoder verification")
     else:
-        failures.append("endurance post-exit verification failed; inspect private evidence, no forced cleanup")
+        failures.append("playback post-exit verification failed; inspect private evidence, no forced cleanup")
 report = {"enduranceQuality": args.endurance_quality if args.scenario == "endurance" else None, "enduranceCleanup": endurance_cleanup, "platform": args.platform, "hlsCleanup": hls_cleanup, "rejectedMedia": fault_proxy.rejected_media if fault_proxy else 0, "expiredCleanup": expired_cleanup, "discardCleanup": discard_cleanup, "recoveryAction": args.recovery_action if args.scenario == "recovery" else None, "resources": resource_summary, "scenario": args.scenario, "frames": frame_results, "frameValidation": "native colour-bar pixels" if args.platform == "wayland" else "NOT RUN: software scene graph does not render video textures", "rejectedStops": fault_proxy.rejected if fault_proxy else 0, "checksPassed": checks, "failures": failures, "qmlRuntimeErrors": runtime_errors,
-          "summary": results[-1] if results else {"error": "test did not finish; inspect private log"},
-          "processExit": process.returncode, "scope": "disposable lab only; actual backend/App/Qt playback"}
+           "summary": results[-1] if results else {"error": "test did not finish; inspect private log"},
+           "processExit": process.returncode, "scope": "disposable lab only; actual backend/App/Qt playback"}
+if direct_probe:
+    report["directRecovery"] = {"stalls": sorted(fault_proxy.direct_stalls), "rangedReopens": sorted(fault_proxy.direct_ranges),
+                                "rejectedReopens": fault_proxy.rejected_direct, "cleanup": direct_cleanup}
 (work / "report.json").write_text(json.dumps(report, indent=2) + "\n")
 print(json.dumps(report, indent=2))
 print("Private evidence directory:", work)

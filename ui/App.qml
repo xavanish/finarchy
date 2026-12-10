@@ -536,12 +536,37 @@ Item {
           leftMargin: root.playbackFullscreen ? 0 : Style.space(root.settingsOpen && !root.compactSettings ? 32 : 16)
           rightMargin: root.playbackFullscreen ? 0 : Style.space(root.settingsOpen && !root.compactSettings ? 32 : 16)
           topMargin: root.playbackFullscreen ? 0 : Style.space(root.settingsOpen ? 28 : 16)
-          bottomMargin: root.playbackFullscreen ? 0 : Style.space(16) + (playbackSync.visible && !playbackSync.attentionRequired ? playbackSync.height + Style.space(16) : 0)
+          bottomMargin: root.playbackFullscreen ? 0 : Style.space(16)
+            + (playbackSync.visible && !playbackSync.attentionRequired ? playbackSync.height + Style.space(16) : 0)
+            + (resumeInterrupted.visible ? resumeInterrupted.height + Style.space(8) : 0)
         }
         sourceComponent: !root.ready ? starting
           : !root.configured ? login
           : root.service.profileOpen ? profileScreen : root.service.usersOpen ? usersScreen : root.service.librariesOpen ? librariesScreen : root.service.pluginsOpen ? pluginsScreen : root.service.tasksOpen ? tasksScreen : root.service.dashboardOpen ? dashboardScreen : root.service.playing ? playback : (root.service.nextUpOpen || root.service.transitioningNext) ? nextUpScreen : root.service.detail ? detailScreen : root.service.searchOpen ? searchScreen : root.service.libraryPath.length ? libraryScreen : homeScreen
         onLoaded: if (root.service && root.service.profileOpen && item) item.selectedTab = root.initialProfileTab
+      }
+
+      Row {
+        id: resumeInterrupted
+        visible: root.configured && !root.service.playing && !!root.service.interruptedPlayback
+        anchors.horizontalCenter: body.horizontalCenter
+        anchors.bottom: playbackSync.visible && !playbackSync.attentionRequired ? playbackSync.top : parent.bottom
+        anchors.bottomMargin: Style.space(16)
+        spacing: Style.space(12)
+        DetailText {
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.min(implicitWidth, Math.max(0, body.width - resumeButton.width - parent.spacing))
+          text: qsTr("Direct Play was interrupted.")
+          color: Commons.Color.urgent
+        }
+        Button {
+          id: resumeButton
+          objectName: "finarchyResumeInterrupted"
+          text: qsTr("Resume")
+          bordered: true
+          enabled: !root.service.playbackSyncPending && !root.service.playbackSyncError && root.service.playbackRecoveryCount === 0
+          onClicked: root.service.resumeInterruptedPlayback()
+        }
       }
 
       PlaybackSync {

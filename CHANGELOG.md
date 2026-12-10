@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.9 — Unreleased
+
+- Reopen an interrupted Direct Play stream once from its last confirmed position. If the reconnect fails, Finarchy saves the position and offers Resume.
+
 ## 0.2.8.1 — Private HTTP confirmation and app controls
 
 - Ask **Yes** or **No** before allowing an unencrypted connection to a private literal IP. Approval is saved for that server address only. HTTPS remains the default.

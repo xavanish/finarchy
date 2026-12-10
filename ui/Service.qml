@@ -300,6 +300,7 @@ Item {
       root.clientSettingsError = root.configured ? String(status.clientSettingsError || "") : ""
     }
     if (accountChanged) {
+      root.interruptedPlayback = null
       root._userDataGeneration++; root.userDataLoading=false
       root._homeGeneration++
       root.continueItems=[];root.nextUpHomeItems=[];root.nextUpHomeError="";root.sections=[]
@@ -1334,9 +1335,12 @@ Item {
   property var playbackMarkers: []
   property var episodeNeighbors: null
   property string episodeNavigationError: ""
+  property var interruptedPlayback: null
 
   function play(item, fromStart, options) {
     if (!item || root.backendActionPending) return
+    if (root.interruptedPlayback && (fromStart || item.id !== root.interruptedPlayback.item.id))
+      root.interruptedPlayback = null
     var keepFullscreen=!!(options && options.keepFullscreen)
     root.cancelNextUp(keepFullscreen)
     root.transitioningNext=keepFullscreen
@@ -1355,6 +1359,13 @@ Item {
     call("play", params, function (result, error) {
       if (generation !== root._playGeneration || navigation!==root._nextUpGeneration || server!==root.server || user!==root.userId) return
       if (error) { root.lastError = error; root.transitioningNext=false; return }
+      root.interruptedPlayback = null
+      // Jellyfin can discard early progress under its resume policy. Only the
+      // explicit interrupted Resume can use the local sample, and a server
+      // resume position always takes precedence.
+      if (options && options.interruptedPosition > 0 && result.playMethod === "DirectPlay"
+          && result.positionMs === 0 && (!result.durationMs || options.interruptedPosition < result.durationMs))
+        result.positionMs = options.interruptedPosition
       if(options && options.startMuted!==undefined)result.startMuted=options.startMuted===true
       root._playbackSample = null
       root.playbackMarkers = []
@@ -1524,6 +1535,25 @@ Item {
     root.transitionMessage=qsTr("Applying playback quality…")
     root.play(item,false,options)
   }
+
+  function failDirectPlayback(sample) {
+    var session = root.playing
+    if (!session || !sample || sample.playSessionId !== session.playSessionId) return
+    root.stop(Object.assign({}, sample, {failed: true}))
+    root.interruptedPlayback = {
+      item: {id: session.itemId, title: session.title},
+      options: {quality: "direct", subtitleIndex: sample.subtitleIndex, audioIndex: sample.audioIndex,
+        startMuted: sample.userMuted, startVolume: sample.restoreVolume, interruptedPosition: sample.positionMs}
+    }
+  }
+
+  function resumeInterruptedPlayback() {
+    var interrupted = root.interruptedPlayback
+    if (!interrupted || !root.configured || root.playing || root.playbackSyncPending
+        || root.playbackSyncError || root.playbackRecoveryCount > 0) return
+    root.play(interrupted.item, false, interrupted.options)
+  }
+
   function stop(options) {
     var ended=root.playing && options && options.ended===true && options.failed!==true && root.playing.type==="Episode" && root.playing.seriesId
     var endedItem=root.playing

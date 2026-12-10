@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only endurance identity/session/journal/encoder checks; marked lab only.
+"""Read-only playback identity/session/journal/encoder checks; marked lab only.
 
 Raw IDs/process commands stay in the private run. No kills, token borrowing,
 checkpoint retries/discards or global cleanup. PID deltas are correlation only.
@@ -36,9 +36,17 @@ require(Path(os.environ['XDG_DATA_HOME']).resolve() == home / 'data'
         and Path(os.environ['XDG_CONFIG_HOME']).resolve() == home / 'config', 'wrong XDG roots')
 credentials = private_json(root / 'credentials.json')
 url = credentials['url']
-require(url == os.environ['FINARCHY_LAB_SERVER'] == 'http://127.0.0.1:18096', 'wrong fixed lab route')
+require(url == 'http://127.0.0.1:18096', 'wrong fixed lab route')
+route = os.environ['FINARCHY_LAB_SERVER']
+direct_probe = os.environ.get('FINARCHY_LAB_DIRECT_PROBE') == '1'
+if direct_probe:
+    proxy = urllib.parse.urlsplit(route)
+    require(proxy.scheme == 'http' and proxy.hostname == '127.0.0.1' and proxy.port and proxy.port != 18096
+            and not (proxy.path or proxy.query or proxy.fragment or proxy.username), 'wrong private proxy')
+else:
+    require(route == url, 'wrong endurance route')
 config = private_json(home / 'config/finarchy/config.json')
-require(config['server'] == url and config['serverId'] == credentials['serverId'], 'saved identity mismatch')
+require(config['server'] == route and config['serverId'] == credentials['serverId'], 'saved identity mismatch')
 tokens = list((home / 'data/finarchy').glob('token*'))
 require(len(tokens) == 1 and tokens[0].is_file() and not tokens[0].is_symlink()
         and tokens[0].stat().st_size < 16384 and stat.S_IMODE(tokens[0].stat().st_mode) == 0o600, 'unsafe own token')
@@ -74,7 +82,7 @@ require(set(container['NetworkSettings']['Networks']) == {'finarchy-validation-l
 require(json.loads(subprocess.check_output(['docker', 'network', 'inspect', 'finarchy-validation-lab_sandbox'], timeout=10))[0]['Internal'], 'not internal')
 state = private_json(work / 'endurance-state.private.json')
 action = state['action']
-require(action in ('baseline', 'playing', 'final', 'cleanup'), 'unknown action')
+require(action in ('baseline', 'playing', 'final', 'cleanup') or (direct_probe and action == 'early-final'), 'unknown action')
 quality = os.environ['FINARCHY_LAB_ENDURANCE_QUALITY']
 require(quality in ('direct', '480p'), 'unsupported preset')
 movie = json.loads((root / 'operations/playback-items.json').read_text())['movieId']
@@ -94,7 +102,7 @@ journals = list((home / 'data/finarchy').glob('playback-*.json'))
 records = []
 for path in journals:
     for record in private_json(path):
-        require(record['server'] == url and record['user_id'] == config['userId'] and record['item_id'] == movie, 'foreign record')
+        require(record['server'] == route and record['user_id'] == config['userId'] and record['item_id'] == movie, 'foreign record')
         records.append(record)
 sessions = [s for s in get('/Sessions?' + urllib.parse.urlencode({'DeviceId': config['deviceId']})) if s.get('DeviceId') == config['deviceId']]
 current = pids()
@@ -115,6 +123,8 @@ elif action == 'playing':
         require(current - set(observed['baselinePids']), 'no positive encoder observation')
         observed['encodingPids'] = sorted(current - set(observed['baselinePids']))
         result.update(actualServerTranscode=True, bounded480p=True, observedEncoders=len(observed['encodingPids']))
+    elif direct_probe:
+        require(sessions[0]['PlayState']['PlayMethod'] == 'DirectPlay', 'server does not confirm Direct Play')
     observed['session'] = records[0]['id']
     result['ownActiveJournalVerified'] = True
 else:
@@ -122,7 +132,12 @@ else:
     position = float(state['finalPosition'])
     require(0 < position < 1860000, 'invalid native final sample')
     userdata = get('/Users/' + config['userId'] + '/Items/' + movie)['UserData']
-    require(abs(userdata['PlaybackPositionTicks'] / 10000 - position) < 100 or (position >= 1700000 and userdata.get('Played') is True), 'server final sample/policy completion mismatch')
+    matches_position = abs(userdata['PlaybackPositionTicks'] / 10000 - position) < 100
+    if direct_probe:
+        expected_position = userdata['PlaybackPositionTicks'] == 0 if action == 'early-final' else matches_position
+        require(expected_position and userdata.get('Played') is not True, 'interrupted item has unexpected watch data')
+    else:
+        require(matches_position or (position >= 1700000 and userdata.get('Played') is True), 'server final sample/policy completion mismatch')
     deadline = time.monotonic() + 10
     while current - set(observed['baselinePids']) and time.monotonic() < deadline:
         time.sleep(.25)
