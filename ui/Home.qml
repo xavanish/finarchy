@@ -73,6 +73,7 @@ Item {
       }
       MediaRow {
         objectName: "finarchyContinueFirst"
+        pageRow: "continue"
         width: parent.width
         visible: !root.customLayout && root.preferences.showContinue !== false && root.preferences.continueFirst === true && root.service.continueItems.length > 0
         service: root.service
@@ -84,6 +85,7 @@ Item {
       }
       MediaRow {
         objectName: "finarchyNextUpFirst"
+        pageRow: "nextUp"
         width: parent.width
         visible: !root.customLayout && root.preferences.showNextUp!==false && root.preferences.continueFirst === true && root.service.nextUpHomeItems.length > 0
         service: root.service
@@ -111,6 +113,7 @@ Item {
       }
       MediaRow {
         objectName: "finarchyContinueAfterLibraries"
+        pageRow: "continue"
         width: parent.width
         visible: !root.customLayout && root.preferences.showContinue !== false && root.preferences.continueFirst !== true && root.service.continueItems.length > 0
         service: root.service
@@ -122,6 +125,7 @@ Item {
       }
       MediaRow {
         objectName: "finarchyNextUpAfterContinue"
+        pageRow: "nextUp"
         width: parent.width
         visible: !root.customLayout && root.preferences.showNextUp!==false && root.preferences.continueFirst !== true && root.service.nextUpHomeItems.length > 0
         service: root.service
@@ -148,6 +152,7 @@ Item {
           visible:root.categoryShown(modelData)
           MediaRow {
             objectName:"finarchyHomeRow_"+category.modelData
+            pageRow: ["continue", "nextUp", "favorites", "unwatched"].includes(category.modelData) ? category.modelData : ""
             width:parent.width
             visible:category.modelData!=="recent"&&root.entries(category.modelData).length>0
             heading:category.modelData==="because" && root.suggestions.becauseTitle
@@ -163,6 +168,11 @@ Item {
             model:category.modelData==="recent"?root.service.sections.filter(section=>section.recentlyAdded!==false):[]
             MediaRow {
               required property var modelData
+              objectName: "finarchyRecent_" + modelData.id
+              pageRow: "recent"
+              pageParentId: modelData.id
+              inViewport: category.y + y < homeScroll.contentY + homeScroll.height
+                && category.y + y + height > homeScroll.contentY
               width:layout.width
               heading:qsTr("Recently added · %1").arg(modelData.name)
               service:root.service

@@ -5,18 +5,17 @@ Finarchy includes the Linux x86‑64 backend at
 plugin checkout. The launcher prefers an explicitly installed `bin/finarchy`
 when present; otherwise it runs the bundled copy. It makes no download itself.
 
-Plugin version `0.2.8.1` reuses the tested backend. The helper reports `0.2.8`
-because Cargo versions use three numeric components.
+The Home paging candidate retains plugin version `0.2.8.1` and helper version `0.2.8` during staging.
 
 ## Build provenance
 
-- [Public build run 47588285583](https://github.com/xavanish/finarchy/actions/runs/47588285583)
-- [Build log with the executable SHA‑256 (step 16)](https://github.com/xavanish/finarchy/actions/runs/47588285583/job/145888398855#step:16:1)
-- [Source commit `e4f697a82a33578b2ef26623cde5e9b907a0e69b`](https://github.com/xavanish/finarchy/tree/e4f697a82a33578b2ef26623cde5e9b907a0e69b)
+- [Public build run 49113480593](https://github.com/xavanish/finarchy/actions/runs/49113480593)
+- [Build log with the executable SHA‑256 (step 16)](https://github.com/xavanish/finarchy/actions/runs/49113480593/job/151078377709#step:16:1)
+- [Source commit `1928d374adb11e3878652599e3c4ce9c520cca85`](https://github.com/xavanish/finarchy/tree/1928d374adb11e3878652599e3c4ce9c520cca85)
 - Build: Ubuntu 24.04 x86‑64, Rust 1.100.1, `cargo build --release --locked`
-- [GitHub Actions artifact 15962230062](https://github.com/xavanish/finarchy/actions/runs/47588285583/artifacts/15962230062)
-- Archive SHA‑256: `c5358691a643ffa8a0fede64d853c31ffea6abbb608d798c9fd64fa19589ab50`
-- Executable SHA‑256: `72ed8340098c0b5e8fd23f9619b26f21b767ee0ac67dc9a275b0bdc0800c299e`
+- [GitHub Actions artifact 16676285953](https://github.com/xavanish/finarchy/actions/runs/49113480593/artifacts/16676285953)
+- Archive SHA‑256: `ebc98f354e9f7b165d0c23381f011d89eda127c7d19fc7408904236758a2ed72`
+- Executable SHA‑256: `e979e220a659bc635bf199d4c72c2e9990862c36467bbfe4b972662b2b678797`
 
 The verified artifact supplied `linux-x86_64/finarchy`. Step 16 logs
 the SHA‑256 of the executable before upload. From the repository root, verify

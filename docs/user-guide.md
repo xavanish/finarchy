@@ -44,6 +44,12 @@ items are also filtered out of latest-item responses. Click a library to browse 
 folders, series, and seasons. Library browsing uses 60-item pages with a virtualized
 poster grid, sorting and filters instead of the former 200-item cutoff.
 
+Use **‹** and **›** beside each Recently added heading to browse the full
+library. The row starts with Jellyfin’s grouped latest items, then fills in
+older titles by date added. Wide windows load more posters automatically.
+Continue watching, Next Up, Favorites and Unwatched also load more as you
+browse. If a request fails, press **›** to retry from the same position.
+
 Click a movie, series, season, or episode to open its Jellyfin-style details page:
 poster/backdrop, original title, year, runtime, ratings, synopsis, tags, directors,
 writers, studios, genres, cast, provider links, and technical video/audio information.

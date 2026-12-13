@@ -7,6 +7,105 @@ Column {
   id: root
   property string heading: ""
   property var entries: []
+  property string pageRow: ""
+  property string pageParentId: ""
+  property bool inViewport: true
+  readonly property int homeGeneration: pageRow && service ? service._homeGeneration || 0 : 0
+  property var extraEntries: []
+  readonly property var posters: extraEntries.length ? entries.concat(extraEntries) : entries
+  property int pageStart: 0
+  property int pageGeneration: 0
+  property bool hasMore: false
+  property bool pageBusy: false
+  property bool pageFailed: false
+  property bool advancePending: false
+  readonly property real endX: Math.max(0, strip.contentWidth - strip.width)
+  readonly property real stepX: Math.max(1, strip.width * 0.8)
+  readonly property bool canPage: hasMore && visible && width > 0 && !!service && service.configured
+    && !service.loading && typeof service.loadHomePage === "function"
+
+  function resetPages() {
+    if (!entries) return
+    pageGeneration++
+    extraEntries = []
+    pageBusy = pageFailed = advancePending = false
+    // The grouped Latest and filtered suggestion previews don't share a
+    // cursor with the paged lists. Start at zero and merge by title ID.
+    pageStart = pageRow === "nextUp" ? Number((service && service.nextUpHomeCount) || entries.length)
+      : pageRow === "continue" ? entries.length : 0
+    hasMore = pageRow === "recent" || (!!pageRow && Math.max(pageStart, entries.length) >= 12)
+    strip.contentX = 0
+    prefetch.restart()
+  }
+  onHomeGenerationChanged: resetPages()
+  onEntriesChanged: resetPages()
+  onPageRowChanged: resetPages()
+  onPageParentIdChanged: resetPages()
+  onCanPageChanged: if (canPage) prefetch.restart()
+  onInViewportChanged: if (inViewport) prefetch.restart()
+  Component.onCompleted: resetPages()
+
+  function titleKey(entry) {
+    var id = (pageRow === "recent" || pageRow === "nextUp") && entry.seriesId ? entry.seriesId : entry.id
+    return String(id).replace(/-/g, "").toLowerCase()
+  }
+  function loadPage() {
+    if (!canPage || pageBusy) return
+    pageBusy = true
+    pageFailed = false
+    var generation = pageGeneration
+    service.loadHomePage(pageRow, pageParentId, pageStart, function(result, error) {
+      if (!root || generation !== root.pageGeneration) return
+      root.pageBusy = false
+      if (error || !result || !Array.isArray(result.items)) {
+        root.pageFailed = true
+        root.advancePending = false
+        return
+      }
+      var seen = new Set(root.posters.map(entry => root.titleKey(entry)))
+      var added = result.items.filter(entry => {
+        var key = root.titleKey(entry)
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      root.hasMore = result.hasMore === true && result.nextStart > root.pageStart
+      root.pageStart = result.nextStart
+      // Replacing a JS array resets ListView's scroll position. Preserve the
+      // current viewport, including any backwards navigation during the fetch.
+      var left = strip.contentX
+      if (added.length) {
+        root.extraEntries = root.extraEntries.concat(added)
+        strip.forceLayout()
+      }
+      strip.contentX = Math.min(root.endX, left + (root.advancePending ? root.stepX : 0))
+      root.advancePending = false
+      if (added.length) prefetch.restart()
+    })
+  }
+  function backward() {
+    advancePending = false
+    strip.contentX = Math.max(0, strip.contentX - stepX)
+  }
+  function forward() {
+    var target = strip.contentX + stepX
+    if ((target > endX || pageFailed) && canPage) {
+      advancePending = true
+      loadPage()
+    } else {
+      strip.contentX = Math.min(endX, target)
+    }
+  }
+  Keys.onLeftPressed: backward()
+  Keys.onRightPressed: forward()
+  Timer {
+    id: prefetch
+    interval: 80
+    onTriggered: {
+      if (root.canPage && root.inViewport && !root.pageFailed
+          && root.endX - strip.contentX < strip.width * 0.4) root.loadPage()
+    }
+  }
   property bool libraries: false
   property bool landscape: false
   property var service: null
@@ -21,7 +120,7 @@ Column {
     width: parent.width
     spacing: Style.space(8)
     Text {
-      width: Math.max(0, parent.width - Style.space(120))
+      width: Math.max(0, parent.width - Style.space(120) - pageStatus.width - (pageStatus.visible ? parent.spacing : 0))
       text: root.heading
       textFormat: Text.PlainText
       color: Commons.Color.foreground
@@ -30,15 +129,34 @@ Column {
       font.bold: true
       elide: Text.ElideRight
     }
-    Button {
-      text: "‹"
-      bordered: true
-      onClicked: strip.contentX = Math.max(0, strip.contentX - strip.width * 0.8)
+    DetailText {
+      id: pageStatus
+      visible: root.pageBusy || root.pageFailed
+      width: visible ? Math.min(Style.space(root.pageFailed ? 205 : 78), parent.width * 0.45) : 0
+      horizontalAlignment: Text.AlignRight
+      text: root.pageFailed ? qsTr("Load failed. Press › to retry.") : qsTr("Loading…")
+      color: root.pageFailed ? Commons.Color.urgent : Commons.Color.muted
+      anchors.verticalCenter: parent.verticalCenter
     }
     Button {
+      objectName: "finarchyRowPrevious"
+      text: "‹"
+      bordered: true
+      enabled: strip.contentX > 0 || root.advancePending
+      opacity: enabled ? 1 : 0.4
+      Accessible.name: qsTr("Previous titles")
+      focusable: true
+      onClicked: root.backward()
+    }
+    Button {
+      objectName: "finarchyRowNext"
       text: "›"
       bordered: true
-      onClicked: strip.contentX = Math.max(0, Math.min(strip.contentWidth - strip.width, strip.contentX + strip.width * 0.8))
+      enabled: strip.contentX < root.endX || root.canPage
+      opacity: enabled ? 1 : 0.4
+      Accessible.name: qsTr("Next titles")
+      focusable: true
+      onClicked: root.forward()
     }
   }
   Rectangle {
@@ -85,7 +203,7 @@ Column {
     }
   }
   Text {
-    visible: root.entries.length === 0
+    visible: root.posters.length === 0 && !root.pageBusy && !root.pageFailed
     text: "Nothing recently added."
     color: Commons.Color.muted
     font.family: Style.fontFamily
@@ -93,13 +211,16 @@ Column {
   }
   ListView {
     id: strip
+    objectName: "finarchyRowStrip"
     width: parent.width
-    height: root.entries.length ? Style.space(root.libraries ? 180 : root.landscape ? 198 : 284 * root.posterScale) : 0
+    height: root.posters.length ? Style.space(root.libraries ? 180 : root.landscape ? 198 : 284 * root.posterScale) : 0
     orientation: ListView.Horizontal
     spacing: Style.space(16)
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    model: root.entries
+    model: root.posters
+    onContentXChanged: if (root.canPage && !root.pageBusy) prefetch.restart()
+    onWidthChanged: if (root.canPage) prefetch.restart()
     delegate: MediaCard {
       required property var modelData
       entry: modelData

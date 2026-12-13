@@ -182,6 +182,7 @@ Item {
   property var _nextUpContext:null
   property var continueItems: []
   property var nextUpHomeItems: []
+  property int nextUpHomeCount: 0
   property string nextUpHomeError: ""
   property var sections: []
   property int _homeGeneration: 0
@@ -1057,9 +1058,20 @@ Item {
       }
       root.lastError = ""
       root.continueItems = (result && result.continue) ? result.continue : []
+      root.nextUpHomeCount = Number(result.nextUpCount || 0)
       root.nextUpHomeItems = (result && Array.isArray(result.nextUp)) ? result.nextUp : []
       root.nextUpHomeError = String((result && result.nextUpError) || "")
       root.sections = (result && result.libraries) ? result.libraries : []
+    })
+  }
+
+  function loadHomePage(row, parentId, start, callback) {
+    var generation = root._homeGeneration
+    var connection = root.temporaryConnectionId, server = root.server, user = root.userId
+    call("homePage", {row: row, parentId: parentId, start: start}, function(result, error) {
+      if (!root.configured || generation !== root._homeGeneration || connection !== root.temporaryConnectionId
+          || server !== root.server || user !== root.userId) return
+      callback(result, error)
     })
   }
 

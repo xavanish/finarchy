@@ -41,7 +41,7 @@ fi
 # Optional source override permits a negative-control run against an old snapshot.
 ln -sfn "${FINARCHY_TEST_UI_ROOT:-$ROOT/ui}" "$WORK/ui"
 SCENARIO="${FINARCHY_TEST_SCENARIO:-ui}"
-case "$SCENARIO" in ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization|episode-navigation) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
+case "$SCENARIO" in ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization|home-paging|episode-navigation) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
 cp "$ROOT/tests/$SCENARIO.qml" "$WORK/shell.qml"
 if [[ "$SCENARIO" == branding ]]; then printf 'not an image' > "$WORK/retry-logo.png"; fi
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=blue:s=640x360:r=24 \
