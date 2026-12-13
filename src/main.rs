@@ -695,11 +695,11 @@ fn logout(state: &mut State) -> Value {
     status(state)
 }
 
-fn resume_items(state: &State, limit: u64) -> Result<Vec<Value>, String> {
+fn resume_items(state: &State, start: u64, limit: u64) -> Result<Vec<Value>, String> {
     let token = state.token.as_deref().unwrap_or_default();
     let fields = "ProductionYear,RunTimeTicks,SeriesName,ParentIndexNumber,IndexNumber,PrimaryImageAspectRatio,SeriesPrimaryImage";
     let url = format!(
-        "{}/Users/{}/Items/Resume?Limit={}&MediaTypes=Video&Fields={}&ImageTypeLimit=1&EnableImageTypes=Primary,Thumb,Backdrop",
+        "{}/Users/{}/Items/Resume?Limit={}&StartIndex={start}&MediaTypes=Video&Fields={}&ImageTypeLimit=1&EnableImageTypes=Primary,Thumb,Backdrop",
         state.config.server, state.config.user_id, limit, fields
     );
     let response = http_get(&url, token)?;
@@ -719,7 +719,7 @@ fn continue_watching(state: &State, params: &Value) -> Result<Value, String> {
         .and_then(Value::as_u64)
         .unwrap_or(12)
         .clamp(1, 40);
-    Ok(json!({ "items": resume_items(state, limit)? }))
+    Ok(json!({ "items": resume_items(state, 0, limit)? }))
 }
 
 fn is_live_tv(item: &Value) -> bool {
@@ -795,20 +795,94 @@ fn home(state: &State, params: &Value) -> Result<Value, String> {
         }));
     }
 
-    let continue_items = resume_items(state, 12)?;
-    let (next_up_items, next_up_error) = match next_up::home_items(state, limit) {
-        Ok(items) => (items, ""),
-        Err(_) => (
-            Vec::new(),
-            "Could not load Next Up. Refresh Home to try again.",
-        ),
-    };
+    let continue_items = resume_items(state, 0, 12)?;
+    let (next_up_items, next_up_count, next_up_error) =
+        match next_up::home_items(state, 0, limit.min(12)) {
+            Ok((items, count)) => (items, count, ""),
+            Err(_) => (
+                Vec::new(),
+                0,
+                "Could not load Next Up. Refresh Home to try again.",
+            ),
+        };
     Ok(json!({
         "continue": continue_items,
         "nextUp": next_up_items,
+        "nextUpCount": next_up_count,
         "nextUpError": next_up_error,
         "libraries": sections,
     }))
+}
+
+/// Latest groups episodes but has no offset. Continue from the beginning of
+/// the same library's date-sorted title list; the UI merges overlapping IDs.
+fn home_page(state: &State, params: &Value) -> Result<Value, String> {
+    if !state.configured() {
+        return Err("Not signed in.".into());
+    }
+    let start = params["start"]
+        .as_u64()
+        .filter(|n| *n <= i32::MAX as u64)
+        .ok_or("Invalid Home row offset.")?;
+    let limit = 48;
+    let (items, count) = match params["row"].as_str() {
+        Some("continue") => {
+            let items = resume_items(state, start, limit)?;
+            let count = items.len();
+            (items, count)
+        }
+        Some("nextUp") => next_up::home_items(state, start, limit)?,
+        Some("recent" | "favorites" | "unwatched") => {
+            let filter = match params["row"].as_str() {
+                Some("recent") => {
+                    let parent = string_of(params, "parentId");
+                    if !media::valid_id(&parent) {
+                        return Err("Invalid library ID.".into());
+                    }
+                    format!("ParentId={parent}&IncludeItemTypes=Movie,Series,Video,MusicVideo&SortBy=DateCreated,SortName&SortOrder=Descending")
+                }
+                Some("favorites") => "IncludeItemTypes=Movie,Series&Filters=IsFavorite&SortBy=SortName&SortOrder=Ascending".into(),
+                _ => "IncludeItemTypes=Movie&IsPlayed=false&SortBy=DateCreated&SortOrder=Descending".into(),
+            };
+            let data = servers::get(&format!(
+                "{}/Users/{}/Items?{filter}&Recursive=true&StartIndex={start}&Limit={limit}&EnableTotalRecordCount=false&EnableUserData=true&Fields=ProductionYear,RunTimeTicks,PrimaryImageAspectRatio",
+                state.config.server, state.config.user_id), state)?;
+            let rows = data["Items"]
+                .as_array()
+                .ok_or("Invalid Home row response.")?;
+            if rows.len() > limit as usize {
+                return Err("Home row exceeded its page size.".into());
+            }
+            let items = rows
+                .iter()
+                .filter(|item| {
+                    media::valid_id(&string_of(item, "Id"))
+                        && match params["row"].as_str() {
+                            Some("favorites") => {
+                                matches!(item["Type"].as_str(), Some("Movie" | "Series"))
+                                    && item["UserData"]["IsFavorite"] == true
+                            }
+                            Some("unwatched") => {
+                                item["Type"] == "Movie" && item["UserData"]["Played"] == false
+                            }
+                            _ => {
+                                matches!(
+                                    item["Type"].as_str(),
+                                    Some("Movie" | "Series" | "Video" | "MusicVideo")
+                                ) && !is_live_tv(item)
+                            }
+                        }
+                })
+                .map(|item| present_item(state, item))
+                .collect();
+            (items, rows.len())
+        }
+        _ => return Err("Unknown Home row.".into()),
+    };
+    if count > limit as usize {
+        return Err("Home row exceeded its page size.".into());
+    }
+    Ok(json!({"items":items, "nextStart":start + count as u64, "hasMore":count == limit as usize}))
 }
 
 fn library(state: &State, params: &Value) -> Result<Value, String> {
@@ -1233,6 +1307,7 @@ fn main() {
         // account snapshots; mutations and playback state stay ordered here.
         if [
             "home",
+            "homePage",
             "recommendations",
             "continue",
             "library",
@@ -1271,6 +1346,7 @@ fn main() {
             std::thread::spawn(move || {
                 let outcome = match method.as_str() {
                     "home" => home(&view, &params),
+                    "homePage" => home_page(&view, &params),
                     "recommendations" => recommendations::home(&view),
                     "search" => discovery::search(&view, &params),
                     "inbox" => discovery::inbox(&view, &params),

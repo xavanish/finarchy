@@ -132,6 +132,11 @@ class ProtocolTest(unittest.TestCase):
                 if self.path == "/MediaSegments/abc" and hasattr(fixture, "markers"):
                     self.json_response({"Items": fixture.markers})
                     return
+                if hasattr(fixture, "row_catalog") and self.path.startswith("/Users/abcdef/Items?"):
+                    query = parse_qs(urlsplit(self.path).query)
+                    start, limit = int(query["StartIndex"][0]), int(query["Limit"][0])
+                    self.json_response({"Items": fixture.row_catalog[start:start + limit]})
+                    return
                 if hasattr(fixture,"home_discovery"):
                     parsed=urlsplit(self.path);query=parse_qs(parsed.query)
                     if parsed.path=="/Users/abcdef/Items" and "ParentId" not in query:
@@ -1048,6 +1053,48 @@ class ProtocolTest(unittest.TestCase):
         play=self.call("play",{"itemId":"abc"})["result"]
         self.assertEqual(play["selectedSubtitle"],2)
         self.call("stop")
+
+    def test_home_pages_follow_library_dates_and_raw_server_offsets(self):
+        self.row_catalog = [
+            {"Id": format(n, "032x"), "Type": "Series" if n % 2 else "Movie", "Name": f"Title {n}"}
+            for n in range(129)
+        ]
+        self.row_catalog[14]["Type"] = "TvChannel"
+        start, ids = 0, []
+        for expected in [48, 96, 129]:
+            page = self.call("homePage", {"row": "recent", "parentId": "aaa", "start": start})["result"]
+            query = parse_qs(urlsplit(self.requests[-1]).query)
+            self.assertEqual(query["ParentId"], ["aaa"])
+            self.assertEqual(query["Recursive"], ["true"])
+            self.assertEqual(query["SortBy"], ["DateCreated,SortName"])
+            self.assertEqual(query["SortOrder"], ["Descending"])
+            self.assertEqual(query["StartIndex"], [str(start)])
+            self.assertEqual(page["nextStart"], expected)
+            self.assertEqual(page["hasMore"], expected < len(self.row_catalog))
+            ids.extend(item["id"] for item in page["items"])
+            start = page["nextStart"]
+        self.assertEqual(ids, [item["Id"] for item in self.row_catalog if item["Type"] != "TvChannel"])
+        self.assertFalse(self.writes)
+
+    def test_home_paging_validates_scope_and_uses_curated_endpoints(self):
+        before = len(self.requests)
+        for patch in ({"row": "invalid"}, {"start": -1}, {"parentId": "aaa&unsafe=1"}, {"start": "12"}):
+            self.assertIn("error", self.call("homePage", {"row": "recent", "parentId": "aaa", "start": 0, **patch}))
+        self.assertEqual(len(self.requests), before)
+        for row, path, key in [("continue", "/Users/abcdef/Items/Resume", "StartIndex"),
+                               ("nextUp", "/Shows/NextUp", "startIndex")]:
+            self.assertIn("result", self.call("homePage", {"row": row, "start": 72}))
+            request = urlsplit(self.requests[-1])
+            self.assertEqual(request.path, path)
+            self.assertEqual(parse_qs(request.query)[key], ["72"])
+        self.row_catalog = [
+            {"Id": "abc", "Type": "Movie", "UserData": {"IsFavorite": False, "Played": False}},
+            {"Id": "def", "Type": "Series", "UserData": {"IsFavorite": True, "Played": True}},
+        ]
+        for row, expected in [("favorites", "def"), ("unwatched", "abc")]:
+            page = self.call("homePage", {"row": row, "start": 0})["result"]
+            self.assertEqual([item["id"] for item in page["items"]], [expected])
+        self.assertFalse(self.writes)
 
     def test_home_discovery_is_account_scoped_unwatched_and_deduplicated(self):
         def movie(number,played=False,favorite=False):

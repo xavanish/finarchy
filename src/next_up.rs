@@ -92,14 +92,14 @@ pub fn series_episode(item: &Value, series: &str) -> bool {
 }
 /// Read Jellyfin's user-scoped, server-curated Home Next Up selection. This is
 /// independent of Continue Watching and never mutates episode progress.
-pub fn home_items(state: &State, limit: u64) -> Result<Vec<Value>, String> {
+pub fn home_items(state: &State, start: u64, limit: u64) -> Result<(Vec<Value>, usize), String> {
     if !state.configured() {
         return Err("Not signed in.".into());
     }
-    let limit = limit.clamp(1, 12);
+    let limit = limit.clamp(1, 48);
     let fields = "PrimaryImageAspectRatio";
     let url = format!(
-        "{}/Shows/NextUp?userId={}&startIndex=0&limit={limit}&enableResumable=false&enableRewatching=false&enableUserData=true&enableImages=true&Fields={fields}&ImageTypeLimit=1&EnableImageTypes=Primary,Thumb,Backdrop",
+        "{}/Shows/NextUp?userId={}&startIndex={start}&limit={limit}&enableResumable=false&enableRewatching=false&enableUserData=true&enableImages=true&Fields={fields}&ImageTypeLimit=1&EnableImageTypes=Primary,Thumb,Backdrop",
         state.config.server, state.config.user_id
     );
     let response = servers::get(&url, state)?;
@@ -130,7 +130,7 @@ pub fn home_items(state: &State, limit: u64) -> Result<Vec<Value>, String> {
         series_seen.push(series);
         items.push(present_item(state, item));
     }
-    Ok(items)
+    Ok((items, rows.len()))
 }
 pub fn next(state: &State, params: &Value) -> Result<Value, String> {
     let user = account::current_user(state)?;
