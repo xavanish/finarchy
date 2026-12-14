@@ -1386,6 +1386,7 @@ Item {
           && result.positionMs === 0 && (!result.durationMs || options.interruptedPosition < result.durationMs))
         result.positionMs = options.interruptedPosition
       if(options && options.startMuted!==undefined)result.startMuted=options.startMuted===true
+      result.advanced = !!(options && options.advanced && result.playMethod === "DirectPlay")
       root._playbackSample = null
       root.playbackMarkers = []
       root.episodeNeighbors = null

@@ -17,6 +17,7 @@
 - **Spotlight.** See original title logos and automatically framed backdrops. Finarchy compares Jellyfin artwork locally, then lets you play, open details or follow a trailer link from Home.
 - **Keep watching.** Use **Resume** to pick up where you stopped, or jump between TV episodes with **Previous episode** and **Next episode**. **Next Up** appears at the credits when Jellyfin provides a marker, or near the end otherwise. You can cancel the countdown or turn autoplay off in Settings.
 - **Watch your way.** Go fullscreen, switch audio tracks, turn on subtitles, or skip an intro or recap when Jellyfin marks it. Finarchy plays the original file by default. You can ask Jellyfin to convert it to a 1080p, 720p, or 480p stream when needed.
+- **Advanced player (staging).** With `mpv` (tested on 0.42) and `python` installed on Arch, choose **Advanced · mpv ↗** on a movie or episode. This uses Direct Play regardless of the quality selector. The video opens separately; Finarchy remains your remote for tracks, three-band EQ, subtitle scale and delay, decoding, HDR signaling and interpolation. Settings apply to this playback only. In mpv use Space, arrows, M, F and Q to pause, seek or adjust volume, mute, toggle fullscreen and stop.
 - **Subtitle priority.** In Settings → Subtitles, choose your languages in order and prefer external or embedded subtitles within each language. Manual choices and Off still work.
 - **Keep servers separate.** Save up to five Jellyfin connections, each with its own login. Jellyfin administrators can also manage selected user, library, plugin, and task settings.
 
@@ -33,6 +34,8 @@ omarchy plugin add https://github.com/xavanish/finarchy.git --enable
 ```
 
 The [Jellyfin helper](prebuilt/README.md) is bundled, so no Rust build or separate download is needed. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
+
+The optional advanced player uses a private pipe, not your personal mpv configuration. Finarchy still reports watch progress. Hardware decoding falls back to software. Display resampling adapts to the current refresh rate without changing desktop modes. **Cadence** lets mpv adjust playback speed by up to 1% (default) or 5% to match the display, for example 24 fps at 50 Hz. Interpolation needs active display sync. HDR depends on the source, GPU, compositor and monitor. A colorspace hint is not confirmation of HDR output. Use regular Play for HLS, automatic reconnect, intro skipping and the integrated fullscreen HUD.
 
 ### Build from source
 

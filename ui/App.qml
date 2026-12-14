@@ -542,7 +542,9 @@ Item {
         }
         sourceComponent: !root.ready ? starting
           : !root.configured ? login
-          : root.service.profileOpen ? profileScreen : root.service.usersOpen ? usersScreen : root.service.librariesOpen ? librariesScreen : root.service.pluginsOpen ? pluginsScreen : root.service.tasksOpen ? tasksScreen : root.service.dashboardOpen ? dashboardScreen : root.service.playing ? playback : (root.service.nextUpOpen || root.service.transitioningNext) ? nextUpScreen : root.service.detail ? detailScreen : root.service.searchOpen ? searchScreen : root.service.libraryPath.length ? libraryScreen : homeScreen
+          : root.service.profileOpen ? profileScreen : root.service.usersOpen ? usersScreen : root.service.librariesOpen ? librariesScreen : root.service.pluginsOpen ? pluginsScreen : root.service.tasksOpen ? tasksScreen : root.service.dashboardOpen ? dashboardScreen
+          : root.service.playing ? (root.service.playing.advanced ? advancedPlayback : playback)
+          : (root.service.nextUpOpen || root.service.transitioningNext) ? nextUpScreen : root.service.detail ? detailScreen : root.service.searchOpen ? searchScreen : root.service.libraryPath.length ? libraryScreen : homeScreen
         onLoaded: if (root.service && root.service.profileOpen && item) item.selectedTab = root.initialProfileTab
       }
 
@@ -898,6 +900,7 @@ Item {
       }
 
       Component {id:nextUpScreen;Rectangle{color:"black"}}
+      Component {id:advancedPlayback; AdvancedPlayer {service:root.service}}
       Component {
         id: playback
         Player {

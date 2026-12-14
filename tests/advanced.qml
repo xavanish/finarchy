@@ -1,0 +1,88 @@
+import QtQuick
+import Quickshell
+import "ui" as Finarchy
+
+ShellRoot {
+  id: test
+  property int step: 0
+  property var reports: []
+  property var finalSample
+  function find(item, name) {
+    if (item.objectName === name) return item
+    for (var child of item.children || []) {
+      var found = find(child,name)
+      if (found) return found
+    }
+    return null
+  }
+  function check(ok, label) {
+    if (!ok) { console.error("ERROR: " + label); Qt.quit() }
+    else console.log("PASS: " + label)
+  }
+  Finarchy.Service {
+    id: fixture
+    backendEnabled: false
+    configured: true
+    ready: true
+    windowOpen: true
+    playbackQuality: "720p"
+    clientSettings: ({defaultVolume:35})
+    detail: ({id:"demo", type:"Movie", title:"Test"})
+    selectedSubtitle: 6
+    property var clip: ({url:"file://"+Quickshell.env("FINARCHY_TEST_DIR")+"/sample.mp4",
+      playMethod:"DirectPlay",itemId:"demo",type:"Movie",
+      title:"Test",playSessionId:"fixture",reportProgress:true,positionMs:1000,startPaused:true,
+      startMuted:true,defaultAudioIndex:7,audioTracks:[{index:4,nativeIndex:0,label:"A"},{index:7,nativeIndex:1,label:"B"}],
+      selectedSubtitle:6,subtitles:[{index:6,external:true,text:true,label:"External"}]})
+    function call(method, params, callback) {
+      if (method === "play") {
+        test.check(params.quality === "direct" && params.subtitleIndex === 6, "Details selects Direct Play with chosen subtitles")
+        callback(clip,"")
+      }
+      if (method === "subtitle") callback({cues:[{start:0,end:5800,text:"Example"}]},"")
+      if (method === "playback") test.reports.push(params)
+      if (method === "stop") test.finalSample = params
+    }
+  }
+  Finarchy.App { id:app; service:fixture; opened:true }
+  Timer {
+    interval: 100; running: true; repeat: true
+    onTriggered: {
+      var content = app.data[0].contentItem
+      var player = test.find(content,"finarchyAdvancedPlayer")
+      if (test.finalSample) {
+        test.check(test.step === 3 && test.finalSample.positionMs >= 2400 && !test.finalSample.failed, "mpv quit saves last position")
+        Qt.quit()
+      } else if (!player) {
+        var button = test.find(content,"finarchyAdvancedPlay")
+        if (button && button.visible && button.enabled && !fixture.playing) button.clicked()
+      } else if (test.step === 0 && player.ready && player.state.sid > 0) {
+        test.check(test.reports[0].action === "start" && player.position >= 900 && player.position < 1200, "paused resume and start report")
+        test.check(player.state.pause && player.state.mute && player.state.volume === 35 && player.audio === 7, "mute, volume and audio track")
+        test.check(player.subtitle === 6 && !player.warning, "external SRT loaded by mpv")
+        test.check(player.hdrHint, "HDR signaling requested")
+        player.set("target-colorspace-hint",false)
+        player.set("interpolation",true)
+        player.set("video-sync-max-video-change",5)
+        player.selectSubtitle(-1)
+        player.set("aid",1)
+        player.set("sub-delay",0.5)
+        player.updateEq([2,-1,3])
+        player.set("pause",false)
+        test.step++
+      } else if (test.step === 1 && player.position >= 1700) {
+        test.check(player.audio === 4 && player.state["sub-delay"] === 0.5 && !player.state.sid, "audio switch, subtitle timing and Off")
+        test.check(player.state.af.length === 3 && !player.warning, "three active EQ filters")
+        test.check(!player.hdrHint && player.state.interpolation && player.state["video-sync-max-video-change"] === 5, "mpv acknowledged display options")
+        player.send(["seek",2.5,"absolute"])
+        test.step++
+      } else if (test.step === 2 && player.position >= 2500 && test.reports.some(r => r.action === "checkpoint")) {
+        test.check(!player.warning && test.reports.filter(r => r.action === "start").length === 1,"advancing clock and checkpoint")
+        console.log("Decoder:",player.state["hwdec-current"],"Display sync:",player.state["display-sync-active"])
+        test.step++
+        player.send(["quit"])
+      }
+    }
+  }
+  Timer { interval: 12000; running:true; onTriggered:test.check(false,"timeout step "+test.step) }
+}

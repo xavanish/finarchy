@@ -139,6 +139,14 @@ Item {
                 onClicked: root.service.play(root.item, true)
               }
               Button {
+                objectName: "finarchyAdvancedPlay"
+                visible: !root.folder && ["Movie", "Episode"].includes(root.item.type)
+                enabled: !root.service.detailLoading
+                text: qsTr("Advanced · mpv ↗")
+                bordered: true
+                onClicked: root.service.play(root.item, false, {advanced:true, quality:"direct"})
+              }
+              Button {
                 objectName: "finarchyDetailFavorite"
                 visible: ["Movie", "Series"].indexOf(root.item.type) !== -1
                 text: root.item.userData && root.item.userData.IsFavorite ? qsTr("♥ Favorite") : qsTr("♡ Favorite")
