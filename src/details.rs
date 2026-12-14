@@ -23,6 +23,9 @@ pub fn fetch_item(state: &State, id: &str) -> Result<Value, String> {
 pub fn details(state: &State, params: &Value) -> Result<Value, String> {
     let id = string_of(params, "itemId");
     let item = fetch_item(state, &id)?;
+    if params["spotlight"] == true {
+        return crate::spotlight::summary(state, &id, &item);
+    }
     let mut result = present_item(state, &item);
     let mut backdrops = media::image_urls(state, &item, true);
     backdrops.sort_by_key(|url| !url.contains("/Images/Backdrop?"));

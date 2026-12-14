@@ -29,6 +29,7 @@ mod preferences;
 mod profile;
 mod recommendations;
 mod servers;
+mod spotlight;
 mod streaming;
 mod tasks;
 mod users;
