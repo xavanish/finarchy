@@ -14,7 +14,7 @@
 
 - **Make Home your own.** Reorder rows such as Continue Watching, Next Up, Favorites, and recommendations. Browse your libraries, search for a title, or open the bell to see newly added media.
 - **Browse beyond the first twelve posters.** Use the arrows beside Recently added to explore an entire movie or series library. Each row loads more titles as you go.
-- **Spotlight.** Explore recent movies and series against slowly moving Jellyfin backdrops. Play, open details or follow a trailer link from Home.
+- **Spotlight.** See original title logos and automatically framed backdrops. Finarchy compares Jellyfin artwork locally, then lets you play, open details or follow a trailer link from Home.
 - **Keep watching.** Use **Resume** to pick up where you stopped, or jump between TV episodes with **Previous episode** and **Next episode**. **Next Up** appears at the credits when Jellyfin provides a marker, or near the end otherwise. You can cancel the countdown or turn autoplay off in Settings.
 - **Watch your way.** Go fullscreen, switch audio tracks, turn on subtitles, or skip an intro or recap when Jellyfin marks it. Finarchy plays the original file by default. You can ask Jellyfin to convert it to a 1080p, 720p, or 480p stream when needed.
 - **Keep servers separate.** Save up to five Jellyfin connections, each with its own login. Jellyfin administrators can also manage selected user, library, plugin, and task settings.

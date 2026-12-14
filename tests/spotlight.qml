@@ -42,7 +42,7 @@ ShellRoot {
     function inspect(item) { inspected = item.id }
     function play(item, fromStart) { if (!fromStart) resumed = item.id }
     function call(method, params, callback) {
-      if (method === "details") requests.push({id:params.itemId, reply:callback})
+      if (method === "details") requests.push({id:params.itemId, smart:params.spotlight, reply:callback})
       if (method === "homePage") callback({items:[], nextStart:0, hasMore:false},"")
     }
   }
@@ -59,7 +59,7 @@ ShellRoot {
     ]
   }
   Timer {
-    interval: 800; running: true; repeat: true
+    interval: 1000; running: true; repeat: true
     onTriggered: {
       try {
         var hero = test.find(home,"finarchySpotlight")
@@ -67,8 +67,11 @@ ShellRoot {
           test.verify(hero && hero.height > 240 && hero.picks.length === 3, "round-robin excludes Live TV and repeated episodes")
           test.verify(hero.front && hero.front.status === Image.Ready && String(hero.front.source).includes("Backdrop"), "real backdrop takes priority over thumb")
           test.verifyFrame(hero, "wide layout")
-          test.verify(state.requests.length === 1 && state.requests[0].id === "1", "fetches only the visible title")
+          test.verify(state.requests.length === 1 && state.requests[0].id === "1" && state.requests[0].smart, "analyzes only the visible title")
           state.requests.shift().reply({id:"1",type:"Movie",runtimeTicks:75000000000,officialRating:"PG",
+            logo:"file://"+test.path+"/Images/Thumb?logo",
+            backdrop:"file://"+test.path+"/Images/Backdrop?selected",
+            frame:{top:0.05,bottom:0.57,focus:0.24,left:0.8},
             overview:"Two explorers follow a mysterious signal beyond the edge of the known world. A final message from home forces them to choose between discovery and the journey back.",
             genres:["Adventure","Sci-Fi"],trailers:[{Url:"file:///bad"},{Url:"https://example.invalid/trailer"}]},"")
           test.verify(hero.trailer === "https://example.invalid/trailer" && hero.metadata.includes("125 min"), "metadata and web trailer belong to the visible movie")
@@ -78,6 +81,13 @@ ShellRoot {
           test.find(hero,"spotlightDetails").clicked()
           test.verify(state.resumed === "1" && state.inspected === "1","play and details use the featured movie")
         } else if (test.step === 1) {
+          var art = hero.front.picture
+          test.verify(String(art.source).includes("selected") && art.width > art.fit,
+            "selected alternative uses more of the banner than the fallback")
+          test.verify(art.y + 0.05*art.height >= -1 && art.y + 0.57*art.height <= hero.height + 1,
+            "the crop protects the full face band")
+          test.verify(test.find(hero,"spotlightLogo").visible && !test.find(hero,"spotlightTitle").visible,
+            "a decoded Jellyfin logo replaces title text")
           hero.grabToImage(result=>{
             result.saveToFile(test.path+"/wide.png")
             home.width = 380
@@ -91,6 +101,7 @@ ShellRoot {
           home.height = 1390
           test.find(hero,"spotlightNext").clicked()
           test.verify(hero.title.id === "abc" && !hero.trailer, "next selects the series without carrying the movie trailer")
+          test.verify(test.find(hero,"spotlightTitle").visible,"missing logo restores text immediately")
         } else if (test.step === 4) {
           var nav = test.find(hero,"spotlightNavigation")
           test.verifyFrame(hero, "maximized layout")

@@ -8,6 +8,19 @@ browse, **Play** or **Resume** to watch, or **Details** to inspect a title.
 **Trailer ↗** opens a Jellyfin-provided web link only when you click it.
 On narrow windows, look for the trailer in Details.
 
+For the current title, Finarchy compares up to three small backdrop previews
+from your Jellyfin server. Local face detection and image contrast guide the
+crop as the window changes size. The detector can miss faces, especially in
+illustrations and profiles. Unavailable previews and compact layouts use the
+full image. The original title logo appears when available, otherwise the
+title is shown as text.
+
+No external image service is involved. The helper caches up to 128 framing
+results in `spotlight-v1.json` in Finarchy's local data folder, keyed by a
+hash of server, account, title, image index and artwork tag. This cache holds
+numbers, not pictures or login credentials. New artwork tags trigger fresh
+analysis.
+
 The banner advances every 12 seconds while Home is active and the pointer
 is away from the banner. Use **Ⅱ** to pause motion for this session. Omarchy's
 reduced-motion setting disables automatic movement. For a compact Home, turn

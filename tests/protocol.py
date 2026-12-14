@@ -129,6 +129,14 @@ class ProtocolTest(unittest.TestCase):
                         self.send_response(200);self.send_header("Content-Type","image/png");self.end_headers();self.wfile.write(fixture.logo_bytes)
                     return
                 assert self.headers["Authorization"] == 'MediaBrowser Token="test-token"'
+                if self.path.startswith("/Items/abc/Images/Backdrop/") and hasattr(fixture, "spotlight"):
+                    image = fixture.spotlight[int(urlsplit(self.path).path.split("/")[-1])]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(image)))
+                    self.end_headers()
+                    self.wfile.write(image)
+                    return
                 if self.path == "/MediaSegments/abc" and hasattr(fixture, "markers"):
                     self.json_response({"Items": fixture.markers})
                     return
@@ -1053,6 +1061,36 @@ class ProtocolTest(unittest.TestCase):
         play=self.call("play",{"itemId":"abc"})["result"]
         self.assertEqual(play["selectedSubtitle"],2)
         self.call("stop")
+
+    def test_spotlight_chooses_art_caches_geometry_and_rechecks_tags(self):
+        image = Path(__file__).with_name("spotlight-stripes.jpg").read_bytes()
+        self.spotlight = [b"not an image", image, b"x" * 262145]
+        self.movie["BackdropImageTags"] = ["broken", "stripes", "large", "ignored"]
+        self.movie["ImageTags"]["Logo"] = "logo"
+        def read():
+            return self.call("details", {"itemId":"abc", "spotlight":True})["result"]
+        result = read()
+        self.assertIn("/Backdrop/1?", result["backdrop"])
+        self.assertIn("/Logo?", result["logo"])
+        self.assertGreater(result["frame"]["left"], 0.6)
+        self.assertNotIn("streams", result)
+        self.assertNotIn("children", result)
+        previews = [url for url in self.requests if "/Backdrop/" in url]
+        self.assertEqual(len(previews), 3)
+        self.assertTrue(all("maxWidth=384" in url and "api_key" not in url for url in previews))
+        cache = (Path(self.environment["XDG_DATA_HOME"]) / "finarchy/spotlight-v1.json").read_text()
+        for secret in ("test-token", "stripes", "http:", "Movie"):
+            self.assertNotIn(secret, cache)
+        self.spotlight[1] = b"invalid"
+        self.assertEqual(read()["frame"], result["frame"])
+        self.assertEqual(self.requests.count(previews[1]), 1)
+        self.movie["BackdropImageTags"][1] = "changed"
+        self.movie["ImageTags"]["Logo"] = "bad&api_key=bad"
+        fallback = read()
+        self.assertNotIn("frame", fallback)
+        self.assertIsNone(fallback["logo"])
+        self.assertEqual(fallback["overview"], self.movie["Overview"])
+        self.assertFalse(self.writes)
 
     def test_home_pages_follow_library_dates_and_raw_server_offsets(self):
         self.row_catalog = [
