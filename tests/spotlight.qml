@@ -25,6 +25,13 @@ ShellRoot {
     return {id:id, name:"The Last Horizon", title:"The Last Horizon", type:"Movie", year:2026,
       images:[], landscapeImages:["file://" + path + "/Images/Thumb?test", "file://" + path + "/Images/Backdrop?test"]}
   }
+  function verifyFrame(hero, label) {
+    var image = hero.front.picture
+    verify(image.paintedWidth > 0 && Math.abs(image.paintedWidth / image.paintedHeight - 16/9) < 0.01
+      && image.paintedHeight <= hero.height + 1 && image.paintedWidth <= hero.width + 1
+      && image.x >= -1 && image.y >= -1 && Math.abs(image.x + image.width - hero.width) < 1
+      && image.scale === 1 && hero.front.scale === 1, label + " preserves the entire 16:9 backdrop")
+  }
   Finarchy.Service {
     id: state
     backendEnabled: false; configured: true; windowOpen: true
@@ -59,6 +66,7 @@ ShellRoot {
         if (test.step === 0) {
           test.verify(hero && hero.height > 240 && hero.picks.length === 3, "round-robin excludes Live TV and repeated episodes")
           test.verify(hero.front && hero.front.status === Image.Ready && String(hero.front.source).includes("Backdrop"), "real backdrop takes priority over thumb")
+          test.verifyFrame(hero, "wide layout")
           test.verify(state.requests.length === 1 && state.requests[0].id === "1", "fetches only the visible title")
           state.requests.shift().reply({id:"1",type:"Movie",runtimeTicks:75000000000,officialRating:"PG",
             overview:"Two explorers follow a mysterious signal beyond the edge of the known world. A final message from home forces them to choose between discovery and the journey back.",
@@ -76,13 +84,17 @@ ShellRoot {
           })
         } else if (test.step === 2) {
           test.verify(hero.compact && hero.width === 380,"compact layout follows window width")
+          test.verifyFrame(hero, "compact layout")
           hero.grabToImage(result=>result.saveToFile(test.path+"/compact.png"))
         } else if (test.step === 3) {
-          home.width = 1200
+          home.width = 2536
+          home.height = 1390
           test.find(hero,"spotlightNext").clicked()
           test.verify(hero.title.id === "abc" && !hero.trailer, "next selects the series without carrying the movie trailer")
         } else if (test.step === 4) {
           var nav = test.find(hero,"spotlightNavigation")
+          test.verifyFrame(hero, "maximized layout")
+          hero.grabToImage(result=>result.saveToFile(test.path+"/maximized.png"))
           test.verify(nav.y > hero.height / 2 && nav.y + nav.height <= hero.height,
             "navigation stays together at the bottom after enlarging a compact window")
           test.pending = state.requests.shift()

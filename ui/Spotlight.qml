@@ -91,8 +91,11 @@ FocusScope {
   Rectangle { anchors.fill: parent; color: "#101118" }
   // Decode into the inactive layer and crossfade when ready.
   property var front: null
-  component Scene: Image {
+  component Scene: Item {
     id: scene
+    property alias source: artwork.source
+    property alias status: artwork.status
+    readonly property alias picture: artwork
     property var subject: null
     property int candidate: 0
     function load(next) {
@@ -106,12 +109,7 @@ FocusScope {
       hero.front = scene
       drift.restart()
     }
-    anchors.right: parent.right
-    width: Math.min(hero.width, Math.max(hero.width * 0.67, hero.height * 2.45))
-    height: hero.height
-    asynchronous: true
-    sourceSize.width: 1280
-    fillMode: Image.PreserveAspectCrop
+    anchors.fill: parent
     opacity: hero.front === scene ? 1 : 0
     Behavior on opacity { NumberAnimation { duration: hero.motion ? Style.duration(550) : 0 } }
     onStatusChanged: {
@@ -121,9 +119,47 @@ FocusScope {
         else hero.front = null
       }
     }
+    // Fit the complete frame, even on ultrawide displays. Animate only a
+    // low-resolution reflection of its left edge, never the main picture.
+    Image {
+      id: artwork
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      width: Math.min(scene.width, scene.height * implicitWidth / Math.max(1, implicitHeight))
+      height: Math.min(scene.height, scene.width * implicitHeight / Math.max(1, implicitWidth))
+      asynchronous: true
+      sourceSize.width: 1280
+      fillMode: Image.PreserveAspectFit
+    }
+    ShaderEffectSource {
+      id: ambient
+      anchors.right: artwork.left
+      anchors.verticalCenter: artwork.verticalCenter
+      width: artwork.x
+      height: artwork.height
+      visible: width > 0 && artwork.status === Image.Ready
+      sourceItem: visible ? artwork : null
+      sourceRect: Qt.rect(0, 0, artwork.width * 0.55, artwork.height)
+      textureSize: Qt.size(12, 10)
+      smooth: true
+      transformOrigin: Item.Right
+      transform: Scale { xScale: -1; origin.x: ambient.width / 2 }
+    }
+    Rectangle {
+      // Feather the join on both sides without darkening the focal area.
+      width: Math.min(artwork.x, artwork.width * 0.35)
+      x: artwork.x - width / 2
+      height: parent.height
+      gradient: Gradient {
+        orientation: Gradient.Horizontal
+        GradientStop { position: 0; color: "#00101118" }
+        GradientStop { position: 0.5; color: "#bf101118" }
+        GradientStop { position: 1; color: "#00101118" }
+      }
+    }
     NumberAnimation {
       id: drift
-      target: scene; property: "scale"; from: 1; to: 1.055
+      target: ambient; property: "scale"; from: 1; to: 1.12
       duration: 12500
       paused: running && (!hero.motion || hero.front !== scene || !hero.Window.active || pointer.hovered)
     }
@@ -135,8 +171,9 @@ FocusScope {
     gradient: Gradient {
       orientation: Gradient.Horizontal
       GradientStop { position: 0; color: "#101118" }
-      GradientStop { position: Math.max(0.02, 1 - first.width / Math.max(1,hero.width)); color: "#101118" }
-      GradientStop { position: hero.compact ? 0.82 : 0.55; color: "#ab101118" }
+      GradientStop { position: 0.24; color: "#ee101118" }
+      GradientStop { position: hero.compact ? 0.82 : Math.max(0.32, Math.min(0.55, copy.width / Math.max(1,hero.width))); color: "#ab101118" }
+      GradientStop { position: hero.compact ? 0.92 : 0.73; color: hero.compact ? "#81101118" : "#24101118" }
       GradientStop { position: 1; color: hero.compact ? "#59101118" : "#08101118" }
     }
   }

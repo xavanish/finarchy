@@ -105,7 +105,7 @@ Item {
           service: root.service
           picks: root.featured
           inView: spotlight.y + height > homeScroll.contentY && spotlight.y < homeScroll.contentY + homeScroll.height
-          height: Math.max(Style.space(252), Math.min(Style.space(440), root.height * 0.39, width * 0.39))
+          height: Math.max(Style.space(252), Math.min(Style.space(540), root.height * 0.39, width * 0.39))
         }
       }
       MediaRow {
