@@ -5,17 +5,17 @@ Finarchy includes the Linux x86‑64 backend at
 plugin checkout. The launcher prefers an explicitly installed `bin/finarchy`
 when present; otherwise it runs the bundled copy. It makes no download itself.
 
-The Home paging candidate retains plugin version `0.2.8.1` and helper version `0.2.8` during staging.
+Plugin and helper version: `0.2.9`.
 
 ## Build provenance
 
-- [Public build run 49113480593](https://github.com/xavanish/finarchy/actions/runs/49113480593)
-- [Build log with the executable SHA‑256 (step 16)](https://github.com/xavanish/finarchy/actions/runs/49113480593/job/151078377709#step:16:1)
-- [Source commit `1928d374adb11e3878652599e3c4ce9c520cca85`](https://github.com/xavanish/finarchy/tree/1928d374adb11e3878652599e3c4ce9c520cca85)
+- [Public build run 49297880929](https://github.com/xavanish/finarchy/actions/runs/49297880929)
+- [Build log with the executable SHA‑256 (step 16)](https://github.com/xavanish/finarchy/actions/runs/49297880929/job/151682030052#step:16:1)
+- [Source commit `0448d1c05a355e08c4a6a2c00a7351eefabf3091`](https://github.com/xavanish/finarchy/tree/0448d1c05a355e08c4a6a2c00a7351eefabf3091)
 - Build: Ubuntu 24.04 x86‑64, Rust 1.100.1, `cargo build --release --locked`
-- [GitHub Actions artifact 16676285953](https://github.com/xavanish/finarchy/actions/runs/49113480593/artifacts/16676285953)
-- Archive SHA‑256: `ebc98f354e9f7b165d0c23381f011d89eda127c7d19fc7408904236758a2ed72`
-- Executable SHA‑256: `e979e220a659bc635bf199d4c72c2e9990862c36467bbfe4b972662b2b678797`
+- [GitHub Actions artifact 16757435888](https://github.com/xavanish/finarchy/actions/runs/49297880929/artifacts/16757435888)
+- Archive SHA‑256: `6e45bacc92c4389404cec40975862af349acb74fdf383accdf2977073ddc818e`
+- Executable SHA‑256: `d9c7a9012f51fcaf569ed25601a6733132ce684b9116ac009b7fe83032453d2f`
 
 The verified artifact supplied `linux-x86_64/finarchy`. Step 16 logs
 the SHA‑256 of the executable before upload. From the repository root, verify
