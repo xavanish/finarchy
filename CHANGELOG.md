@@ -1,8 +1,11 @@
 # Changelog
 
-## 0.2.9 — Unreleased
+## 0.2.9 — Full Home rows and Direct Play recovery
 
 - Reopen an interrupted Direct Play stream once from its last confirmed position. If the reconnect fails, Finarchy saves the position and offers Resume.
+- Browse entire movie and series libraries with the Recently added arrows. Wide screens fill automatically, and additional pages keep existing posters in place.
+- Load more Continue watching, Next Up, Favorites and Unwatched items as you browse.
+- Align Home row ordering with the settings toggles and fix fullscreen button hover and password-field spacing.
 
 ## 0.2.8.1 — Private HTTP confirmation and app controls
 
