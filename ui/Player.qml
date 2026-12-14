@@ -607,6 +607,7 @@ Rectangle {
   Controls.ToolButton {
     id:fullscreenOverlay
     objectName:"finarchyFullscreenButton"
+    hoverEnabled: true
     anchors{right:video.right;bottom:video.bottom;margins:Style.space(16)}
     width:Style.space(44);height:Style.space(40);z:10
     opacity:root.hudOpacity;enabled:root.controlsShown

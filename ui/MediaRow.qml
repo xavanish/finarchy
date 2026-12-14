@@ -11,8 +11,25 @@ Column {
   property string pageParentId: ""
   property bool inViewport: true
   readonly property int homeGeneration: pageRow && service ? service._homeGeneration || 0 : 0
-  property var extraEntries: []
-  readonly property var posters: extraEntries.length ? entries.concat(extraEntries) : entries
+  // Keep the original media objects (including nested artwork and tracks).
+  // Only append indices to the view, so existing delegates survive each page.
+  readonly property var posters: []
+  readonly property var seenTitles: new Set()
+  ListModel { id: posterSlots }
+  function appendPosters(items, merge) {
+    var slots = []
+    for (var item of items) {
+      if (pageRow) {
+        var key = titleKey(item)
+        if (merge && seenTitles.has(key)) continue
+        seenTitles.add(key)
+      }
+      slots.push({slot: posters.length})
+      posters.push(item)
+    }
+    if (slots.length) posterSlots.append(slots)
+    return slots.length
+  }
   property int pageStart: 0
   property int pageGeneration: 0
   property bool hasMore: false
@@ -27,7 +44,12 @@ Column {
   function resetPages() {
     if (!entries) return
     pageGeneration++
-    extraEntries = []
+    posterSlots.clear()
+    // Retiring delegates may live until the next frame. Don't rebind their
+    // entries to a replacement array while the model is being cleared.
+    posters.length = 0
+    seenTitles.clear()
+    appendPosters(entries, false)
     pageBusy = pageFailed = advancePending = false
     // The grouped Latest and filtered suggestion previews don't share a
     // cursor with the paged lists. Start at zero and merge by title ID.
@@ -62,25 +84,13 @@ Column {
         root.advancePending = false
         return
       }
-      var seen = new Set(root.posters.map(entry => root.titleKey(entry)))
-      var added = result.items.filter(entry => {
-        var key = root.titleKey(entry)
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
       root.hasMore = result.hasMore === true && result.nextStart > root.pageStart
       root.pageStart = result.nextStart
-      // Replacing a JS array resets ListView's scroll position. Preserve the
-      // current viewport, including any backwards navigation during the fetch.
-      var left = strip.contentX
-      if (added.length) {
-        root.extraEntries = root.extraEntries.concat(added)
-        strip.forceLayout()
-      }
-      strip.contentX = Math.min(root.endX, left + (root.advancePending ? root.stepX : 0))
+      var added = root.appendPosters(result.items, true)
+      if (added) strip.forceLayout()
+      if (root.advancePending) strip.contentX = Math.min(root.endX, strip.contentX + root.stepX)
       root.advancePending = false
-      if (added.length) prefetch.restart()
+      if (added) prefetch.restart()
     })
   }
   function backward() {
@@ -203,7 +213,7 @@ Column {
     }
   }
   Text {
-    visible: root.posters.length === 0 && !root.pageBusy && !root.pageFailed
+    visible: posterSlots.count === 0 && !root.pageBusy && !root.pageFailed
     text: "Nothing recently added."
     color: Commons.Color.muted
     font.family: Style.fontFamily
@@ -213,21 +223,21 @@ Column {
     id: strip
     objectName: "finarchyRowStrip"
     width: parent.width
-    height: root.posters.length ? Style.space(root.libraries ? 180 : root.landscape ? 198 : 284 * root.posterScale) : 0
+    height: posterSlots.count ? Style.space(root.libraries ? 180 : root.landscape ? 198 : 284 * root.posterScale) : 0
     orientation: ListView.Horizontal
     spacing: Style.space(16)
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    model: root.posters
+    model: posterSlots
     onContentXChanged: if (root.canPage && !root.pageBusy) prefetch.restart()
     onWidthChanged: if (root.canPage) prefetch.restart()
     delegate: MediaCard {
-      required property var modelData
-      entry: modelData
+      required property int slot
+      entry: root.posters[slot]
       library: root.libraries
       landscape: root.libraries || root.landscape
       service: root.service
-      onActivated: root.selected(modelData)
+      onActivated: root.selected(entry)
     }
   }
 }

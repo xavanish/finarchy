@@ -790,12 +790,11 @@ Item {
               onAccepted: passwordField.forceActiveFocus()
             }
 
-            TextField {
+            PasswordField {
               id: passwordField
               objectName:"finarchyLoginPassword"
               width: parent.width
               placeholderText: "Password"
-              password: true
               onAccepted: signIn()
             }
 

@@ -245,8 +245,8 @@ Item {
         width:parent.width;visible:root.creating||root.detail.own!==true
         DetailText {text:root.creating?qsTr("Initial password"):qsTr("Password & security");font.pixelSize:Style.space(18);font.bold:true}
         DetailText {width:parent.width;text:root.creating?qsTr("Choose an initial password, then review the new account’s permissions."):qsTr("Replace this account’s login password. No reset email is sent.");color:Commons.Color.muted}
-        TextField {id:password;objectName:"usersPassword";width:Math.min(parent.width,Style.space(500));password:true;placeholderText:qsTr("New password")}
-        TextField {id:passwordAgain;objectName:"usersPasswordAgain";width:password.width;password:true;placeholderText:qsTr("Confirm password")}
+        PasswordField {id:password;objectName:"usersPassword";width:Math.min(parent.width,Style.space(500));placeholderText:qsTr("New password")}
+        PasswordField {id:passwordAgain;objectName:"usersPasswordAgain";width:password.width;placeholderText:qsTr("Confirm password")}
         Flow {
           width:parent.width;spacing:Style.space(10)
           Button {objectName:"usersSavePassword";text:root.creating?qsTr("Create account…"):qsTr("Set password…");bordered:true;enabled:!root.creating||nameField.text.trim()!=="";onClicked:root.requestPassword()}

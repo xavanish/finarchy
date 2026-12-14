@@ -64,7 +64,10 @@ ShellRoot {
         test.verify(first && first.params.parentId === "001" && first.params.start === 0 && !state.requests.length,
           "a screen wider than twelve posters fetches the first library page without a click")
         test.verify(!test.find(home, "finarchyRecent_003"), "Live TV has no recently added row")
+        var firstCard = strip.itemAtIndex(0)
         first.reply({items: test.movies(0, 48), nextStart: 48, hasMore: true}, "")
+        test.verify(firstCard && strip.itemAtIndex(0) === firstCard && firstCard.entry.id === "0",
+          "prefetch keeps existing poster delegates and their artwork")
         test.verify(movies.posters.length === 48 && movies.posters[11].id === "episode" &&
           movies.posters[12].id === "12" && strip.contentX === 0, "grouped preview and first page overlap only once")
         next.clicked()
@@ -86,6 +89,8 @@ ShellRoot {
         last.reply({items: test.movies(96, 7), hasMore: false, nextStart: 103}, "")
         for (i = 0; i < 5; i++) next.clicked()
         test.verify(strip.count === 103 && !next.enabled && !state.requests.length && strip.atXEnd, "last title is reachable and the row stops at the actual end")
+        strip.forceLayout()
+        test.verify(strip.itemAtIndex(102).entry.id === "102", "last visible card resolves the correct appended title")
         test.find(shows, "finarchyRowNext").clicked()
         var pending = state.requests.shift()
         test.verify(pending.params.parentId === "002", "a short grouped preview can still request the rest of its library")

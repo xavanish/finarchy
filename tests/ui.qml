@@ -2286,7 +2286,11 @@ ShellRoot {
       }else if(step===106){
         var viewport=app.data[0].contentItem.children[0]
         harness.verify(harness.find(viewport,x=>x.objectName==="finarchyLoginServer").text===fake.server,"signed-out saved-server selection prefills its address")
-        harness.find(viewport,x=>x.objectName==="finarchyLoginPassword").text="synthetic typed password"
+        var loginPassword=harness.find(viewport,x=>x.objectName==="finarchyLoginPassword")
+        harness.verify(loginPassword.font.letterSpacing===0,"empty password field keeps normal placeholder spacing")
+        loginPassword.text="synthetic typed password"
+        harness.verify(loginPassword.echoMode===TextInput.Password && loginPassword.font.letterSpacing>0,
+          "login password stays masked with separated dots while typing")
         var server=harness.find(viewport,x=>x.objectName==="finarchyLoginServer")
         var signIn=harness.find(viewport,x=>x.objectName==="finarchyLoginSignIn")
         server.text="http://192.168.1.193:8096"
