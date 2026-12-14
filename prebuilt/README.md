@@ -9,13 +9,13 @@ The 0.3.0 staging branch retains plugin and helper version `0.2.9` until release
 
 ## Build provenance
 
-- [Public build run 49321867829](https://github.com/xavanish/finarchy/actions/runs/49321867829)
-- [Build log with the executable SHA‑256 (step 16)](https://github.com/xavanish/finarchy/actions/runs/49321867829/job/151767108778#step:16:1)
-- [Source commit `e8f47d03502a71d2de720e9716025c569f3d6213`](https://github.com/xavanish/finarchy/tree/e8f47d03502a71d2de720e9716025c569f3d6213)
+- [Public build run 49351132668](https://github.com/xavanish/finarchy/actions/runs/49351132668)
+- [Build log with the executable SHA‑256 (step 16)](https://github.com/xavanish/finarchy/actions/runs/49351132668/job/151872436742#step:16:1)
+- [Source commit `a01813f9cce6a5ae65b4ad734d64384be6abc737`](https://github.com/xavanish/finarchy/tree/a01813f9cce6a5ae65b4ad734d64384be6abc737)
 - Build: Ubuntu 24.04 x86‑64, Rust 1.100.1, `cargo build --release --locked`
-- [GitHub Actions artifact 16772041855](https://github.com/xavanish/finarchy/actions/runs/49321867829/artifacts/16772041855)
-- Archive SHA‑256: `4d07ffda472e7fca4f91270dc7bf9dc49b596740b5d0571678e7aeb05ab3fcad`
-- Executable SHA‑256: `8c7f592f0f65dc5a9d8e82d03b78b3bc791b5fd31e999f47b9190c5b87bc1e50`
+- [GitHub Actions artifact 16790672570](https://github.com/xavanish/finarchy/actions/runs/49351132668/artifacts/16790672570)
+- Archive SHA‑256: `4a4fbfd698a21790f6f849b199cd026f75861b2753192d267ba26a8e90a88d1c`
+- Executable SHA‑256: `f798a5fae496c946df3ff70a777438c8edd0ba60b42e3fed68e01d8e44245846`
 
 The verified artifact supplied `linux-x86_64/finarchy`. Step 16 logs
 the SHA‑256 of the executable before upload. From the repository root, verify

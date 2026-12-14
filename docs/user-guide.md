@@ -203,10 +203,24 @@ For diagnostics only,
 `FINARCHY_WATCH_PROGRESS=0` disables watch-history reporting; explicitly requested
 transcodes still receive failed-stop session cleanup without a watch position.
 
-Finarchy restores Jellyfin's account-specific default subtitle track when
+By default, Finarchy restores Jellyfin's account-specific subtitle track when
 opening details or starting from a poster. This includes remembered choices
 when enabled in Jellyfin. Explicitly selecting Off overrides that default.
 Missing or removed tracks fall back to Off.
+
+To choose a different order just in Finarchy, open **Settings → Subtitles**,
+enable **Use language priority**, and enter language codes separated by commas.
+With `ell, eng` and **Prefer external subtitles** on, the order is external
+Greek → embedded Greek → external English → embedded English → Off. Turn off
+**Prefer external subtitles** to try embedded tracks first within each language.
+Click **Save preferences** and reopen the title. Turn off **Use language
+priority** to restore Jellyfin's defaults.
+
+Use the language tags Jellyfin reports, preferably three-letter codes. Greek
+`el`, `gre` and `ell` match each other, as do English `en` and `eng`.
+Only tracks already listed by Jellyfin are considered. Untagged tracks and
+external image subtitles are skipped by automatic selection. You can still
+choose a track or **Off** manually. Each new episode uses its own tracks.
 
 The player clock displays `hh:mm:ss - hh:mm:ss` (elapsed and total), followed
 by the estimated finish time in 24-hour `HH:mm` format. The estimate updates
@@ -520,14 +534,14 @@ normal users too; Dashboard remains administrator-only.
   volume/framing apply to the next player session. During playback, click the speaker
   icon to mute/unmute without changing the selected volume. Autoplay waits for the
   final save and a cancellable 15-second countdown.
-- **Subtitles:** plain-text size (12–48), White/Yellow/Cyan/Green color, background,
+- **Subtitles:** language order, external or embedded preference, plain-text size (12–48), White/Yellow/Cyan/Green color, background,
   bold and top/bottom position, with a synthetic live draft preview. This is not
   image-subtitle, full ASS or burn-in support.
 - **Controls:** Left/Right seek distances (1–120 seconds each), video volume-wheel
   enablement and click-to-pause. Space and Escape retain their existing actions.
   No global desktop shortcut changes or gamepad support are implied.
 
-These **18 controls affect Finarchy**, not the browser or other Jellyfin clients.
+These controls affect Finarchy, not the browser or other Jellyfin clients.
 They persist on this device, scoped by known server identity (address when unknown)
 and account, in a hashed `settings-*.json` under Finarchy's data directory. Reads
 are bounded to 64 KiB; saves validate typed allowlists and fresh expected values,

@@ -132,18 +132,59 @@ pub fn subtitle_tracks(streams: &[Value]) -> Vec<Value> {
     }).collect()
 }
 
-// Jellyfin resolves remembered tracks, subtitle mode and language preferences
-// per authenticated user. Do not infer a default from a different account or
-// resurrect an index that no longer exists in this media source.
-pub fn default_subtitle(source: &Value, streams: &[Value]) -> i64 {
+fn language(code: &str) -> &str {
+    match code.trim().split(['-', '_']).next().unwrap_or("") {
+        "el" | "gre" => "ell",
+        "en" => "eng",
+        "fr" | "fre" => "fra",
+        "de" | "ger" => "deu",
+        "es" => "spa",
+        "it" => "ita",
+        "pt" => "por",
+        "ja" => "jpn",
+        "zh" | "chi" => "zho",
+        "ko" => "kor",
+        "ru" => "rus",
+        "ar" => "ara",
+        "tr" => "tur",
+        other => other,
+    }
+}
+
+pub fn default_subtitle(state: &State, source: &Value, tracks: &[Value]) -> i64 {
+    let settings = crate::client_settings::load(state).unwrap_or_default();
+    if settings["autoSubtitles"] == true {
+        let order = string_of(&settings, "subtitleLanguages").to_ascii_lowercase();
+        let external_first = settings["externalFirst"] == true;
+        return tracks
+            .iter()
+            .filter_map(|track| {
+                let index = track["index"].as_i64()?;
+                let external = track["external"] == true;
+                if index < 0 || (external && track["text"] != true) {
+                    return None;
+                }
+                let code = track["language"].as_str()?.to_ascii_lowercase();
+                let rank = order
+                    .split(',')
+                    .position(|want| language(want) == language(&code))?;
+                Some((
+                    (rank, external != external_first, track["forced"] == true),
+                    index,
+                ))
+            })
+            .min_by_key(|(key, _)| *key)
+            .map_or(-1, |(_, index)| index);
+    }
+    // Keep Jellyfin's remembered selection unless the user opted in locally.
     source["DefaultSubtitleStreamIndex"]
         .as_i64()
         .filter(|index| {
             *index == -1
                 || (*index >= 0
-                    && streams.iter().any(|stream| {
-                        stream["Type"] == "Subtitle" && stream["Index"].as_i64() == Some(*index)
-                    }))
+                    && tracks
+                        .iter()
+                        .any(|track| track["index"].as_i64() == Some(*index)))
         })
         .unwrap_or(-1)
 }

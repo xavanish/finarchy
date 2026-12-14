@@ -1368,7 +1368,11 @@ Item {
     var quality=options&&options.quality || root.playbackQuality
     var params={itemId:item.id,title:item.title,fromStart:fromStart===true,quality:quality,confirmed:quality!=="direct"}
     if(options && options.subtitleIndex!==undefined)params.subtitleIndex=options.subtitleIndex
-    else if(root.detail && root.detail.id===item.id && !(options && options.expectedSeriesId))params.subtitleIndex=root.selectedSubtitle
+    // Let the backend select from the resolved episode rather than passing
+    // the series or season page's empty selector as an explicit Off.
+    else if(root.detail && root.detail.id===item.id && !root.detailLoading
+            && item.type!=="Series" && item.type!=="Season" && !(options && options.expectedSeriesId))
+      params.subtitleIndex=root.selectedSubtitle
     if(options && options.expectedSeriesId)params.expectedSeriesId=options.expectedSeriesId
     if(options){if(options.audioIndex!==undefined)params.audioIndex=options.audioIndex;if(options.startPaused!==undefined)params.startPaused=options.startPaused;if(options.startVolume!==undefined)params.startVolume=options.startVolume}
     call("play", params, function (result, error) {

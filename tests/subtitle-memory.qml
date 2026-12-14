@@ -44,6 +44,13 @@ ShellRoot {
       state.detailHistory=[{id:"abc",type:"Movie",selectedSubtitle:2}]
       state.backDetails()
       test.verify(state.selectedSubtitle===2,"Back restores the previous details selection")
+      for (var type of ["Series","Season"]) {
+        state.detail={id:"aaa",type:type,isFolder:true}
+        state.selectedSubtitle=-1
+        state.play(state.detail,false)
+        var call=state.calls.slice(-1)[0]
+        test.verify(call.method==="play" && call.params.subtitleIndex===undefined,type+" uses resolved episode preferences")
+      }
       console.log("SUBTITLE_RESULT: "+JSON.stringify({checks:checks,failures:failures}))
       Qt.exit(failures?1:0)
     }

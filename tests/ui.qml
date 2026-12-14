@@ -452,11 +452,11 @@ ShellRoot {
     property bool backendActionPending: false
     property var backendActions: []
     property bool showBarIcon: true
-    property var clientSettings: ({posterSize:"Normal",showYears:true,showLibraries:true,showContinue:true,showRecent:true,continueFirst:false,defaultVolume:80,videoFit:"Fit",subtitleSize:24,subtitleColor:"White",subtitleBackground:"Dim",subtitleBold:true,subtitlePosition:"Bottom",seekBack:15,seekForward:15,wheelVolume:true,clickPause:true})
+    property var clientSettings: ({posterSize:"Normal",showYears:true,showLibraries:true,showContinue:true,showRecent:true,continueFirst:false,defaultVolume:80,videoFit:"Fit",autoSubtitles:false,subtitleLanguages:"ell, eng",externalFirst:true,subtitleSize:24,subtitleColor:"White",subtitleBackground:"Dim",subtitleBold:true,subtitlePosition:"Bottom",seekBack:15,seekForward:15,wheelVolume:true,clickPause:true})
     readonly property var nativeFields: {
-      var sections={posterSize:4,showYears:4,showLibraries:5,showContinue:5,showRecent:5,continueFirst:5,defaultVolume:6,videoFit:6,subtitleSize:7,subtitleColor:7,subtitleBackground:7,subtitleBold:7,subtitlePosition:7,seekBack:8,seekForward:8,wheelVolume:8,clickPause:8}
+      var sections={posterSize:4,showYears:4,showLibraries:5,showContinue:5,showRecent:5,continueFirst:5,defaultVolume:6,videoFit:6,autoSubtitles:7,subtitleLanguages:7,externalFirst:7,subtitleSize:7,subtitleColor:7,subtitleBackground:7,subtitleBold:7,subtitlePosition:7,seekBack:8,seekForward:8,wheelVolume:8,clickPause:8}
       var choices={posterSize:["Small","Normal","Large"],videoFit:["Fit","Fill"],subtitleColor:["White","Yellow","Cyan","Green"],subtitleBackground:["Dim","Opaque","None"],subtitlePosition:["Bottom","Top"]}
-      return Object.keys(clientSettings).map(key=>({key:key,section:sections[key],kind:choices[key]?"enum":typeof clientSettings[key]==="boolean"?"boolean":"integer",choices:choices[key]||[],minimum:key==="subtitleSize"?12:key==="defaultVolume"?0:1,maximum:key==="subtitleSize"?48:key==="defaultVolume"?100:120}))
+      return Object.keys(clientSettings).map(key=>({key:key,section:sections[key],kind:choices[key]?"enum":key==="subtitleLanguages"?"string":typeof clientSettings[key]==="boolean"?"boolean":"integer",choices:choices[key]||[],minimum:key==="subtitleSize"?12:key==="defaultVolume"?0:1,maximum:key==="subtitleSize"?48:key==="defaultVolume"?100:120}))
     }
     property string server: "http://192.0.2.10:8096"
     property string userName: "Synthetic viewer"
@@ -2100,7 +2100,15 @@ ShellRoot {
         harness.currentPage().requestTab(7)
       }else if(step===85){
         var page=harness.currentPage()
-        harness.verify(page.preferencesEditor.descriptors.length===5,"native Subtitles exposes text-renderer appearance controls")
+        harness.verify(page.preferencesEditor.descriptors.length===8,"native Subtitles exposes selection and appearance controls")
+        var languages=harness.find(page,x=>x.objectName==="policyField_subtitleLanguages")
+        languages.text="eng,,ell"
+        harness.verify(page.preferencesEditor.changes()===null && !!fake.profileError,"malformed subtitle language order blocks saving")
+        languages.text=" ENG,Ell "
+        harness.find(page,x=>x.objectName==="policyField_autoSubtitles").checked=true
+        harness.find(page,x=>x.objectName==="policyField_externalFirst").checked=false
+        var selection=page.preferencesEditor.changes()
+        harness.verify(selection.autoSubtitles && selection.externalFirst===false && selection.subtitleLanguages==="eng, ell","subtitle draft keeps language order and source preference")
         harness.verify(harness.find(page,x=>x.visible&&typeof x.text==="string"&&x.text==="Appearance applies to Finarchy's plain-text subtitles. Image subtitles, full ASS styling and burn-in are not implemented.")!==null,"Subtitles help retains the existing plain-text renderer limits")
         harness.find(page,x=>x.objectName==="policyField_subtitleSize").text="32"
         harness.capture("native-settings-subtitles")

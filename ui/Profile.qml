@@ -16,7 +16,7 @@ Item {
   readonly property var user: profile.user || ({})
   property int selectedTab: 0
   readonly property string sectionTitle: [qsTr("Your account"), qsTr("Password & security"), qsTr("Access & permissions"), qsTr("Shared account preferences"), qsTr("Display"), qsTr("Home"), qsTr("Playback"), qsTr("Subtitles"), qsTr("Controls")][selectedTab]
-  readonly property string sectionDescription: [qsTr("Your profile follows you across Jellyfin clients."), qsTr("Manage how you sign in, without leaving Finarchy."), qsTr("Review your access and protected account permissions."), qsTr("Stored Jellyfin preferences shared with compatible clients."), qsTr("Choose how media cards look in Finarchy."), qsTr("Choose the native Home sections you want to see."), qsTr("Set native starting volume and video framing."), qsTr("Style native text subtitles with a live preview."), qsTr("Configure Finarchy's local keyboard and pointer behavior.")][selectedTab]
+  readonly property string sectionDescription: [qsTr("Your profile follows you across Jellyfin clients."), qsTr("Manage how you sign in, without leaving Finarchy."), qsTr("Review your access and protected account permissions."), qsTr("Stored Jellyfin preferences shared with compatible clients."), qsTr("Choose how media cards look in Finarchy."), qsTr("Choose the native Home sections you want to see."), qsTr("Set native starting volume and video framing."), qsTr("Choose subtitle languages, source priority and text appearance."), qsTr("Configure Finarchy's local keyboard and pointer behavior.")][selectedTab]
   property int pendingTab: 0
   property string pendingAction: ""
   property var leaveCallback: null

@@ -79,6 +79,12 @@ Rectangle {
       readonly property bool modified: text !== root.initialText
       function resetValue() { text = root.initialText }
       function collectValue() {
+        if(root.descriptor.key === "subtitleLanguages") {
+          var codes = text.split(",").map(code => code.trim().toLowerCase())
+          if(codes.join(", ").length > 80 || codes.some(code => !/^[a-z]{2,3}$/.test(code)))
+            throw new Error(qsTr("Enter two- or three-letter subtitle codes separated by commas, for example ell, eng (80 characters maximum)."))
+          return codes.join(", ")
+        }
         if(root.descriptor.kind !== "integer") return text
         if(text.trim() === "" && root.descriptor.nullable) return null
         if(!/^-?\d+$/.test(text.trim()) || Number(text)>(root.descriptor.maximum === undefined ? 2147483647 : root.descriptor.maximum) || Number(text)<(root.descriptor.minimum || 0)) throw new Error(qsTr("Enter an integer between %1 and %2.").arg(root.descriptor.minimum || 0).arg(root.descriptor.maximum === undefined ? 2147483647 : root.descriptor.maximum))
