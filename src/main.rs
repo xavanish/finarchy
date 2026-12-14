@@ -1058,7 +1058,7 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
             }
             index
         }
-        None => media::default_subtitle(source, &streams),
+        None => media::default_subtitle(state, source, &subtitles),
     };
     let title = if is_season || is_series {
         string_of(&present_item(state, &item), "title")

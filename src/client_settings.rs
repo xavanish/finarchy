@@ -18,12 +18,21 @@ pub fn defaults() -> Value {
         "showNextUp":true,"showRecommended":true,"showBecause":true,
         "showFavorites":true,"showUnwatched":true,"homeOrder":[],
         "defaultVolume":80,"videoFit":"Fit","subtitleSize":24,
+        "autoSubtitles":false,"subtitleLanguages":"ell, eng","externalFirst":true,
         "subtitleColor":"White","subtitleBackground":"Dim","subtitleBold":true,
         "subtitlePosition":"Bottom","seekBack":15,"seekForward":15,
         "wheelVolume":true,"clickPause":true,"autoplayNext":true})
 }
 fn valid(key: &str, value: &Value) -> bool {
     match key {
+        "autoSubtitles" | "externalFirst" => value.is_boolean(),
+        "subtitleLanguages" => value.as_str().is_some_and(|s| {
+            s.len() <= 80
+                && s.split(',').all(|code| {
+                    let code = code.trim();
+                    (2..=3).contains(&code.len()) && code.bytes().all(|c| c.is_ascii_alphabetic())
+                })
+        }),
         "posterSize" => matches!(value.as_str(), Some("Small" | "Normal" | "Large")),
         "videoFit" => matches!(value.as_str(), Some("Fit" | "Fill")),
         "subtitleColor" => matches!(value.as_str(), Some("White" | "Yellow" | "Cyan" | "Green")),
@@ -73,6 +82,9 @@ pub fn fields() -> Value {
         {"key":"autoplayNext","kind":"boolean","section":6,"label":"Automatically play the next episode","help":"On by default. Finarchy waits for final watch progress to be saved, then offers a cancellable 15-second countdown. This device/account only."},
         {"key":"defaultVolume","kind":"integer","section":6,"label":"Starting volume (%)","minimum":0,"maximum":100},
         {"key":"videoFit","kind":"enum","section":6,"label":"Video framing","choices":["Fit","Fill"],"help":"Fit preserves the whole frame. Fill crops edges to fill the video area. Applies to the next playback session."},
+        {"key":"autoSubtitles","kind":"boolean","section":7,"label":"Use language priority","help":"Override Jellyfin’s default with the first matching language. No match selects Off."},
+        {"key":"subtitleLanguages","kind":"string","section":7,"label":"Language priority","help":"Comma-separated language codes, first choice first. Example: ell, eng (Greek, then English)."},
+        {"key":"externalFirst","kind":"boolean","section":7,"label":"Prefer external subtitles","help":"Within each preferred language, try external text first. Turn off to prefer embedded tracks."},
         {"key":"subtitleSize","kind":"integer","section":7,"label":"Subtitle text size","minimum":12,"maximum":48},
         {"key":"subtitleColor","kind":"enum","section":7,"label":"Subtitle text color","choices":["White","Yellow","Cyan","Green"]},
         {"key":"subtitleBackground","kind":"enum","section":7,"label":"Subtitle background","choices":["Dim","Opaque","None"]},
@@ -249,7 +261,7 @@ mod tests {
         assert!(merge(&saved, &args).is_err());
         assert_ne!(scope("server-a", "user"), scope("server-b", "user"));
         assert_ne!(scope("server-a", "user"), scope("server-a", "other"));
-        assert_eq!(fields().as_array().unwrap().len(), 23);
+        assert_eq!(fields().as_array().unwrap().len(), 26);
         assert_eq!(defaults()["autoplayNext"], true);
     }
     #[test]

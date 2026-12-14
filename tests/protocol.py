@@ -1174,6 +1174,37 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(result["unwatched"][0]["id"],"abc")
         self.assertFalse(self.writes)
 
+    def test_local_subtitle_priority_across_details_and_playback(self):
+        self.prepare_stored_preferences()
+        source = self.movie["MediaSources"][0]
+        source["DefaultSubtitleStreamIndex"] = 2
+        tracks = source["MediaStreams"]
+        tracks[1]["Language"] = "en-US"
+        tracks[2]["Language"] = "gre"
+        tracks.append(dict(Type="Subtitle", Index=7, Language="ell", IsExternal=True, Codec="pgssub"))
+        def check(index):
+            self.assertEqual(self.call("details", {"itemId":"abc"})["result"]["selectedSubtitle"], index)
+            self.assertEqual(self.call("play", {"itemId":"abc"})["result"]["selectedSubtitle"], index)
+            self.call("stop")
+        check(2)
+        self.native_settings_save({"autoSubtitles":True})
+        check(3)
+        tracks.append(dict(Type="Subtitle", Index=9, Language="EL", IsExternal=True, Codec="srt"))
+        check(9)
+        for index in (-1, 3):
+            self.assertEqual(self.call("play", {"itemId":"abc","subtitleIndex":index})["result"]["selectedSubtitle"], index)
+            self.call("stop")
+        self.native_settings_save({"externalFirst":False})
+        check(3)
+        self.native_settings_save({"subtitleLanguages":"eng, ell"})
+        check(2)
+        self.native_settings_save({"subtitleLanguages":"fra"})
+        check(-1)
+        for invalid in ("", "eng,", "Greek", "el, 4"):
+            self.assertIn("error", self.native_settings_save({"subtitleLanguages":invalid}))
+        self.native_settings_save({"autoSubtitles":False})
+        check(2)
+
     def test_explicit_subtitle_off_overrides_remembered_track(self):
         self.movie["MediaSources"][0]["DefaultSubtitleStreamIndex"]=2
         play=self.call("play",{"itemId":"abc","subtitleIndex":-1})["result"]
@@ -2159,7 +2190,7 @@ class ProtocolTest(unittest.TestCase):
         self.prepare_stored_preferences()
         p=self.call("profile",{"action":"get"})["result"]
         self.assertEqual(p["clientSettings"]["defaultVolume"],80)
-        self.assertEqual(len(p["clientSettingsFields"]),23)
+        self.assertEqual(len(p["clientSettingsFields"]),26)
         self.assertTrue(p["clientSettings"]["autoplayNext"])
         self.assertEqual({f["section"] for f in p["clientSettingsFields"]},{4,5,6,7,8})
         self.assertEqual(self.call("status")["result"]["clientSettings"],p["clientSettings"])
