@@ -217,13 +217,10 @@ FocusScope {
     }
   }
   Row {
+    objectName: "spotlightNavigation"
     visible: hero.picks.length > 1 || Style.duration(300) > 0
-    anchors {
-      right: parent.right; rightMargin: hero.inset
-      top: hero.compact ? parent.top : undefined
-      bottom: hero.compact ? undefined : parent.bottom
-      margins: Style.space(20)
-    }
+    anchors { right: parent.right; rightMargin: hero.inset }
+    y: hero.compact ? Style.space(20) : hero.height - height - Style.space(22)
     spacing: Style.space(6)
     Row {
       visible: !hero.compact

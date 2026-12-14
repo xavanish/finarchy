@@ -78,9 +78,13 @@ ShellRoot {
           test.verify(hero.compact && hero.width === 380,"compact layout follows window width")
           hero.grabToImage(result=>result.saveToFile(test.path+"/compact.png"))
         } else if (test.step === 3) {
+          home.width = 1200
           test.find(hero,"spotlightNext").clicked()
           test.verify(hero.title.id === "abc" && !hero.trailer, "next selects the series without carrying the movie trailer")
         } else if (test.step === 4) {
+          var nav = test.find(hero,"spotlightNavigation")
+          test.verify(nav.y > hero.height / 2 && nav.y + nav.height <= hero.height,
+            "navigation stays together at the bottom after enlarging a compact window")
           test.pending = state.requests.shift()
           test.verify(test.pending.id === "abc","series metadata requested by series ID")
           hero.move(-1)
