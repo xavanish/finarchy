@@ -1,0 +1,109 @@
+import QtQuick
+import Quickshell
+import "ui" as Finarchy
+
+ShellRoot {
+  id: test
+  property int checks: 0
+  property int step: 0
+  property var pending
+  readonly property string path: Quickshell.env("FINARCHY_TEST_DIR")
+  function verify(ok, message) {
+    if (!ok) throw new Error(message)
+    ++checks
+    console.log("SPOTLIGHT_OK: " + message)
+  }
+  function find(item, name) {
+    if (item.objectName === name) return item
+    for (var child of item.children || []) {
+      var found = find(child, name)
+      if (found) return found
+    }
+    return null
+  }
+  function movie(id) {
+    return {id:id, name:"The Last Horizon", title:"The Last Horizon", type:"Movie", year:2026,
+      images:[], landscapeImages:["file://" + path + "/Images/Thumb?test", "file://" + path + "/Images/Backdrop?test"]}
+  }
+  Finarchy.Service {
+    id: state
+    backendEnabled: false; configured: true; windowOpen: true
+    userId:"one"; server:"https://example.invalid"
+    property var requests: []
+    property string inspected: ""
+    property string resumed: ""
+    function inspect(item) { inspected = item.id }
+    function play(item, fromStart) { if (!fromStart) resumed = item.id }
+    function call(method, params, callback) {
+      if (method === "details") requests.push({id:params.itemId, reply:callback})
+      if (method === "homePage") callback({items:[], nextStart:0, hasMore:false},"")
+    }
+  }
+  FloatingWindow {
+    visible:true; implicitWidth:1200; implicitHeight:840
+    Finarchy.Home { id: home; width:1200; height:840; service:state }
+  }
+  Component.onCompleted: {
+    var episode = Object.assign(test.movie("e"), {type:"Episode",seriesId:"abc",seriesName:"The Outer Shore"})
+    state.sections = [
+      {id:"001",name:"Live",recentlyAdded:false,items:[test.movie("bad")]},
+      {id:"002",name:"Films",items:[test.movie("1"),test.movie("2")]},
+      {id:"003",name:"Series",items:[episode,episode]}
+    ]
+  }
+  Timer {
+    interval: 800; running: true; repeat: true
+    onTriggered: {
+      try {
+        var hero = test.find(home,"finarchySpotlight")
+        if (test.step === 0) {
+          test.verify(hero && hero.height > 240 && hero.picks.length === 3, "round-robin excludes Live TV and repeated episodes")
+          test.verify(hero.front && hero.front.status === Image.Ready && String(hero.front.source).includes("Backdrop"), "real backdrop takes priority over thumb")
+          test.verify(state.requests.length === 1 && state.requests[0].id === "1", "fetches only the visible title")
+          state.requests.shift().reply({id:"1",type:"Movie",runtimeTicks:75000000000,officialRating:"PG",
+            overview:"Two explorers follow a mysterious signal beyond the edge of the known world. A final message from home forces them to choose between discovery and the journey back.",
+            genres:["Adventure","Sci-Fi"],trailers:[{Url:"file:///bad"},{Url:"https://example.invalid/trailer"}]},"")
+          test.verify(hero.trailer === "https://example.invalid/trailer" && hero.metadata.includes("125 min"), "metadata and web trailer belong to the visible movie")
+          test.find(hero,"spotlightPause").clicked()
+          test.verify(state.spotlightPaused && !hero.motion,"pause stops motion")
+          test.find(hero,"spotlightPlay").clicked()
+          test.find(hero,"spotlightDetails").clicked()
+          test.verify(state.resumed === "1" && state.inspected === "1","play and details use the featured movie")
+        } else if (test.step === 1) {
+          hero.grabToImage(result=>{
+            result.saveToFile(test.path+"/wide.png")
+            home.width = 380
+          })
+        } else if (test.step === 2) {
+          test.verify(hero.compact && hero.width === 380,"compact layout follows window width")
+          hero.grabToImage(result=>result.saveToFile(test.path+"/compact.png"))
+        } else if (test.step === 3) {
+          test.find(hero,"spotlightNext").clicked()
+          test.verify(hero.title.id === "abc" && !hero.trailer, "next selects the series without carrying the movie trailer")
+        } else if (test.step === 4) {
+          test.pending = state.requests.shift()
+          test.verify(test.pending.id === "abc","series metadata requested by series ID")
+          hero.move(-1)
+          test.pending.reply({id:"abc",overview:"Series"},"")
+          test.verify(hero.info.overview.startsWith("Two explorers"),"late detail response cannot replace current summary")
+          hero.move(-1)
+          test.verify(hero.title.id === "2","previous wraps to last title")
+        } else if (test.step === 5) {
+          test.verify(state.requests.length === 1,"returning to a cached item does not refetch")
+          var late = state.requests.shift()
+          state.userId = "two"
+          late.reply({id:"2",overview:"Previous user"},"")
+          test.verify(!hero.info.overview,"account changes invalidate old metadata")
+          state.applySettings({showSpotlight:false})
+          test.verify(!test.find(home,"finarchySpotlight"),"compact Home setting removes the banner")
+          state.clientSettings = {showRecent:false}
+          state.applySettings({showSpotlight:true})
+          test.verify(!test.find(home,"finarchySpotlight"),"hidden Recently added stays private")
+          console.log("SPOTLIGHT_DONE checks="+test.checks)
+          Qt.quit()
+        }
+        ++test.step
+      } catch (e) { console.error("Spotlight failed: "+e); Qt.exit(1) }
+    }
+  }
+}

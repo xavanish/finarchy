@@ -29,6 +29,31 @@ Item {
     return entries(key).length>0 || categoryError(key)!=="" || categoryNote(key)!==""
   }
   readonly property bool extraRowsShown: ["recommended","because","favorites","unwatched"].some(key=>categoryShown(key))
+  // Sample the grouped previews round-robin so one large library cannot
+  // crowd out all the others. Never initiate paging to populate Spotlight.
+  readonly property var featured: {
+    if (preferences.showRecent === false || !service.showSpotlight || !service.configured) return []
+    var libraries = service.sections.filter(section => section.recentlyAdded !== false && section.items)
+    var seen = new Set(), picks = []
+    for (var i = 0; i < 12 && picks.length < 6; ++i) {
+      for (var section of libraries) {
+        var item = section.items[i]
+        if (!item || !item.id || !["Movie", "Series", "Episode", "Season"].includes(item.type)) continue
+        var key = String(item.seriesId || item.id).replace(/-/g, "").toLowerCase()
+        if (seen.has(key)) continue
+        var art = (item.landscapeImages || []).filter(url => /\/Images\/(Backdrop|Thumb)\?/i.test(url))
+        if (!art.length) continue
+        art.sort((a,b) => Number(b.includes("/Backdrop?")) - Number(a.includes("/Backdrop?")))
+        var title = item.seriesId && item.seriesName
+          ? {id:item.seriesId, name:item.seriesName, title:item.seriesName, type:"Series", isFolder:true} : item
+        if (title.type === "Season" || title.type === "Episode") continue
+        seen.add(key)
+        picks.push({title:title, art:art})
+        if (picks.length === 6) break
+      }
+    }
+    return picks
+  }
   Flickable {
     id: homeScroll
     anchors.fill: parent
@@ -70,6 +95,18 @@ Item {
         wrapMode: Text.WordWrap
         color: Commons.Color.urgent
         font.family: Style.fontFamily
+      }
+      Loader {
+        id: spotlight
+        width: layout.width
+        visible: active
+        active: root.featured.length > 0 && width >= Style.space(360)
+        sourceComponent: Spotlight {
+          service: root.service
+          picks: root.featured
+          inView: spotlight.y + height > homeScroll.contentY && spotlight.y < homeScroll.contentY + homeScroll.height
+          height: Math.max(Style.space(252), Math.min(Style.space(440), root.height * 0.39, width * 0.39))
+        }
       }
       MediaRow {
         objectName: "finarchyContinueFirst"

@@ -223,6 +223,8 @@ Item {
   property bool loading: false
   property bool windowOpen: false
   property bool showBarIcon: true
+  property bool showSpotlight: true
+  property bool spotlightPaused: false
 
   property int _nextId: 0
   property var _pending: ({})
@@ -361,6 +363,7 @@ Item {
   function applySettings(settings) {
     if (!settings) return
     root.showBarIcon = settings.showBarIcon !== false
+    root.showSpotlight = settings.showSpotlight !== false
   }
 
   // ------------------------------------------------------------- commands

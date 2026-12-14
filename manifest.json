@@ -24,9 +24,17 @@
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
-      "showBarIcon": true
+      "showBarIcon": true,
+      "showSpotlight": true
     },
     "schema": [
+      {
+        "key": "showSpotlight",
+        "type": "boolean",
+        "label": "Show cinematic Spotlight on Home",
+        "defaultValue": true,
+        "description": "Feature recently added movies and shows using Jellyfin backdrops. Turn off for compact Home rows."
+      },
       {
         "key": "showBarIcon",
         "type": "boolean",

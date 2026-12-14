@@ -2,6 +2,18 @@
 
 ### Personalized Home
 
+**Spotlight** features up to six recently added movies and series with
+landscape artwork, alternating between libraries. Use **‹** / **›** to
+browse, **Play** or **Resume** to watch, or **Details** to inspect a title.
+**Trailer ↗** opens a Jellyfin-provided web link only when you click it.
+On narrow windows, look for the trailer in Details.
+
+The banner advances every 12 seconds while Home is active and the pointer
+is away from the banner. Use **Ⅱ** to pause motion for this session. Omarchy's
+reduced-motion setting disables automatic movement. For a compact Home, turn
+off **Show cinematic Spotlight on Home** in the Finarchy bar widget settings.
+Hiding Recently added in Profile also hides Spotlight for that account.
+
 Home can show **Recommended for you**, **Because you watched…**, **Your
 favorites**, and **Unwatched movies**, alongside libraries, Continue watching,
 Next Up and Recently added. Recommendations use up to two recently watched
