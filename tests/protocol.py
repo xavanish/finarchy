@@ -154,6 +154,9 @@ class ProtocolTest(unittest.TestCase):
                         if getattr(fixture,"similar_failure",False):
                             self.send_response(503);self.send_header("Content-Length","0");self.end_headers();return
                         self.json_response({"Items":fixture.home_discovery.get(parsed.path.split("/")[2],[])});return
+                if self.path == "/UserItems/abc/UserData":
+                    self.json_response(fixture.movie["UserData"])
+                    return
                 if self.path == "/Users/Me":
                     fixture.me_hosts.append(self.headers.get("Host", ""))
                     if fixture.dashboard_scan_revoke_on_admin_check:
@@ -244,7 +247,7 @@ class ProtocolTest(unittest.TestCase):
                     self.send_response(200)
                     self.send_header("Content-Length", "16")
                     self.end_headers()
-                    self.wfile.write(b"mock movie bytes")
+                    self.wfile.write(b"short" if getattr(fixture, "truncated", False) else b"mock movie bytes")
                     return
                 if self.path in ("/Items/abc/Images",f"/Items/{fixture.library_id}/Images"):
                     self.json_response([{"ImageType":"Primary", "ImageIndex":0, "ImageTag":"tag", "Width":300, "Height":450}])
@@ -292,6 +295,10 @@ class ProtocolTest(unittest.TestCase):
                 raw = self.rfile.read(length).decode()
                 body = json.loads(raw) if self.headers.get("Content-Type", "").startswith("application/json") else raw
                 fixture.writes.append(("POST", self.path, body))
+                if self.path == "/UserItems/abc/UserData":
+                    fixture.movie["UserData"].update(body)
+                    self.json_response(fixture.movie["UserData"])
+                    return
                 parsed=urlsplit(self.path);query=parse_qs(parsed.query)
                 if self.path.startswith("/Items/") and self.path.endswith("/PlaybackInfo"):
                     fixture.transcode_auth=self.headers.get("Authorization","")
@@ -494,6 +501,81 @@ class ProtocolTest(unittest.TestCase):
             response=json.loads(self.process.stdout.readline())
             if response.get("id")==identifier:return response
             if response.get("id") is not None:self.responses[response["id"]]=response
+
+    def offline(self, action, **params):
+        response = self.call("offline", dict(action=action, itemId="abc", **params))
+        self.assertIn("result", response)
+        if response["result"].get("started"):
+            self.wait_for(lambda: not self.offline("list")["transfers"] and
+                          not any(i["syncing"] for i in self.offline("list")["items"]))
+        return response["result"]
+
+    def test_offline_restart_resume_subtitles_sync_and_remove(self):
+        self.offline("download", subtitleIndex=2)
+        before = list(self.requests)
+        play = self.offline("play")
+        self.assertTrue(play["url"].startswith("file:///"))
+        self.assertEqual(play["positionMs"], 20000)
+        self.assertIn("Γεια", self.call("subtitle", {"itemId":"abc","index":2})["result"]["cues"][0]["text"])
+        self.assertIn("result", self.call("playback", self.sample(play["playSessionId"], 45678, action="progress")))
+        self.crash_backend()
+        self.start_backend()
+        play = self.offline("play")
+        self.assertEqual(play["positionMs"], 45678)
+        self.assertIn("result", self.call("stop", self.sample(play["playSessionId"], 48000)))
+        self.assertEqual(before, self.requests)
+        self.assertFalse(self.writes)
+        self.assertIn("error", self.call("offline", dict(action="remove",itemId="abc",confirmed=True)))
+        self.offline("sync")
+        self.assertEqual(self.movie["UserData"]["PlaybackPositionTicks"], 480000000)
+        self.assertNotIn("IsFavorite", self.writes[-1][2])
+        self.offline("remove", confirmed=True)
+        self.assertFalse(self.offline("list")["items"])
+
+    def test_offline_episode_conflict_and_completion(self):
+        self.movie.update(Type="Episode", SeriesName="Example", ParentIndexNumber=1, IndexNumber=3)
+        self.offline("download")
+        for choice in ("keepServer", "keepLocal"):
+            play = self.offline("play")
+            self.assertEqual(play["type"], "Episode")
+            self.call("stop", self.sample(play["playSessionId"], 100000, ended=True))
+            self.movie["UserData"]["PlaybackPositionTicks"] += 50000000
+            self.offline("sync")
+            self.assertTrue(self.offline("list")["items"][0]["conflict"])
+            self.assertFalse(self.writes)
+            self.offline(choice, confirmed=True)
+            self.assertFalse(self.offline("list")["items"][0]["pending"])
+        self.assertEqual(self.movie["UserData"]["PlayCount"], 1)
+        self.assertTrue(self.movie["UserData"]["Played"])
+
+    def test_offline_denied_or_truncated_never_published(self):
+        self.policy["EnableContentDownloading"] = False
+        self.offline("download")
+        self.assertNotIn("/Items/abc/Download", self.requests)
+        self.policy["EnableContentDownloading"] = True
+        self.truncated = True
+        self.offline("download")
+        self.assertIn("/Items/abc/Download", self.requests)
+        self.assertFalse(self.offline("list")["items"])
+        self.assertFalse(list(Path(self.directory.name).rglob(".partial-*")))
+
+    def test_offline_cancel_and_account_isolation(self):
+        self.download_release = threading.Event()
+        self.call("offline", dict(action="download", itemId="abc"))
+        self.wait_for(lambda: "/Items/abc/Download" in self.requests)
+        self.assertIn("error", self.call("shutdown"))
+        self.offline("cancel")
+        self.download_release.set()
+        self.wait_for(lambda: not self.offline("list")["transfers"])
+        self.assertFalse(self.offline("list")["items"])
+        self.offline("download")
+        self.assertEqual(len(self.offline("list")["items"]), 1)
+        self.crash_backend()
+        config = Path(self.directory.name) / "config/finarchy/config.json"
+        config.write_text(json.dumps(dict(server=self.address,userId="fedcba",userName="Other")))
+        self.start_backend()
+        self.assertFalse(self.offline("list")["items"])
+        self.assertIn("error",self.call("offline", dict(action="play",itemId="abc")))
 
     def test_transcoding_is_explicit_permission_checked_and_zero_origin(self):
         self.assertIn("error",self.call("play",{"itemId":"abc","quality":"720p"}))

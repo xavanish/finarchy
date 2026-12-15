@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased
+
+### Cinematic Home — Spotlight
+
+- Discover up to six recently added movies and shows in a wide Home banner. Spotlight takes turns across libraries, groups episodes by series, skips duplicate titles and Live TV, and respects hidden Recently added rows.
+- See original Jellyfin title logos, backdrops and a short synopsis alongside the year, rating, runtime and genres when available. Titles appear as text when a logo is missing.
+- Watch backdrops gently zoom and crossfade every 12 seconds. Spotlight checks up to three previews locally for faces and contrast to help keep subjects in frame. It remembers framing choices and fits the full image in compact layouts or when analysis is unavailable.
+- Choose **Play**, **Resume** or **Details** directly from the banner. **Trailer ↗** opens an available trailer externally when you select it.
+- Browse with the on-screen arrows or Left and Right keys. Pause the slideshow for the session, or let it pause automatically while you hover, focus the banner, scroll it out of view or switch windows. Spotlight respects reduced motion.
+- Turn off **Show cinematic Spotlight on Home** in the widget settings to return to a compact Home.
+- Find **Requests** and **Watch Together** at the right of Home, below **Close**. The round **?** button shows a **Shortcuts** tooltip and opens keyboard help.
+
+### Advanced player
+
+- Choose **Advanced · mpv** to watch the original stream inside Finarchy. The player opens while Jellyfin checks the session. See playback controls over the video, double-click for fullscreen and open **Settings** only when needed. **Play** and **Resume** still use the default player.
+- Use automatic GPU decoding with software fallback, or switch to CPU decoding. Choose automatic or Hable HDR tone mapping for the Qt surface.
+- Match playback to the current display refresh rate with adjustable speed limits (±1% or ±5%) and optional frame interpolation. Display sync does not change the monitor’s refresh rate.
+- See the active decoder, video frame rate, display refresh rate, sync mode and color transfer information during playback.
+- Switch audio tracks, adjust bass, mids and treble with a three-band equalizer, and change subtitle tracks, size and timing while watching.
+- Resume from your Jellyfin watch position and sync progress back to Jellyfin when you stop or close Finarchy.
+
+### Seerr media requests
+
+- Open **Requests** on Home and sign in to a trusted Seerr server with a Jellyfin or local Seerr account. The optional Python 3 helper keeps your session in memory and clears it when you disconnect or switch accounts.
+- Search for movies and series or browse trending, popular and upcoming titles. Review and submit a movie, an entire series or selected seasons.
+- Track requests in **My requests**. Enable **Alerts** for in-app availability notices while Finarchy is open.
+- Review pending requests and confirm approvals or declines with Seerr’s request management permission.
+
+### Watch Together — Jellyfin SyncPlay
+
+- Start a named group from movie or episode details. Join an existing group from **Home → Watch Together** and see who is watching.
+- Share play, pause and seeking in the built-in Direct Play player. Finarchy checks the server clock, waits for playback readiness and corrects drift. Audio, volume and subtitle choices stay local.
+- Leave without stopping playback for everyone else. Each device uses its own Jellyfin watch progress. This first version follows one title at a time; rejoin if the group changes titles.
+
+### Offline mode
+
+- Choose **Save offline** on a permitted movie or episode. **Home → Downloads** shows transfer progress, cancellation, storage used and removal for the current saved account.
+- Play or resume the original file in the built-in player without a connection. Embedded tracks stay with the video; Finarchy also tries to save the selected external text subtitle.
+- Watch positions and completion survive restarts and sync automatically when Jellyfin is reachable. If another device changed progress, compare both positions and choose **Keep local** or **Keep Jellyfin**.
+
 ## 0.2.9 — Full Home rows and Direct Play recovery
 
 - Reopen an interrupted Direct Play stream once from its last confirmed position. If the reconnect fails, Finarchy saves the position and offers Resume.

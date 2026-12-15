@@ -1169,7 +1169,11 @@ ShellRoot {
        fake.refreshNextUpItems=null
        fake.nextUpHomeItems=fake.episodes
        fake.clientSettings=originalSettings
-       harness.find(page,x=>x.objectName==="finarchyShortcutHelpButton").clicked()
+       var help=harness.find(page,x=>x.objectName==="finarchyShortcutHelpButton")
+       harness.verify(help.text==="?" && help.tooltipText==="Shortcuts" && help.width===help.height && help.radius===help.width/2,"Home has a circular shortcut button with a Shortcuts tooltip")
+       var social=harness.find(page,x=>x.objectName==="finarchyJoinGroup").parent
+       harness.verify(Math.abs(social.x+social.width-social.parent.width)<1 && social.x>help.parent.width,"Home groups Requests and Watch Together against the right edge")
+       help.clicked()
        var shortcutHelp=app.data[0].contentItem.children[0].data.find(x=>x.objectName==="finarchyShortcutHelp")
        harness.verify(shortcutHelp&&shortcutHelp.visible,"Home opens the in-window keyboard shortcut sheet")
        if(shortcutHelp)shortcutHelp.close()

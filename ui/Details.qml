@@ -139,10 +139,30 @@ Item {
                 onClicked: root.service.play(root.item, true)
               }
               Button {
+                objectName: "finarchySaveOffline"
+                visible: !!root.service.downloads && root.item.canDownload === true && ["Movie","Episode"].includes(root.item.type)
+                enabled: !root.service.detailLoading && !root.service.serverBusy
+                readonly property bool saved: !!root.service.downloads && root.service.downloads.contains(root.item.id)
+                text: saved ? qsTr("View downloads") : qsTr("Save offline")
+                bordered: true
+                onClicked: {
+                  root.service.downloads.show()
+                  if (!saved) root.service.downloads.act("download",root.item)
+                }
+              }
+              Button {
+                objectName: "finarchyHostGroup"
+                visible: !root.folder && ["Movie", "Episode"].includes(root.item.type)
+                enabled: !root.service.detailLoading && !!root.service.together && root.service.together.allowed
+                text: qsTr("Watch Together")
+                bordered: true
+                onClicked: root.service.together.show(root.item)
+              }
+              Button {
                 objectName: "finarchyAdvancedPlay"
                 visible: !root.folder && ["Movie", "Episode"].includes(root.item.type)
                 enabled: !root.service.detailLoading
-                text: qsTr("Advanced · mpv ↗")
+                text: qsTr("Advanced · mpv")
                 bordered: true
                 onClicked: root.service.play(root.item, false, {advanced:true, quality:"direct"})
               }

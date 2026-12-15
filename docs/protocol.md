@@ -9,7 +9,17 @@ One JSON object per line, both ways.
 ```
 
 Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
-`play`, `subtitle`, `stop`, `userData`, `itemAction`, `account`, `dashboard`, `users`, `libraries`, `plugins`, `tasks`, `profile`, `connections`, `search`, `inbox`, `server`, `branding`, `nextup`, `playback`, `episodeNeighbors`.
+`play`, `subtitle`, `stop`, `userData`, `itemAction`, `account`, `dashboard`, `users`, `libraries`, `plugins`, `tasks`, `profile`, `connections`, `search`, `inbox`, `server`, `branding`, `nextup`, `playback`, `episodeNeighbors`, `offline`.
+
+- `offline`: `action:"list"` returns `items` and `transfers` for the current
+  saved account. Other actions require `itemId`. `download` accepts an optional
+  `subtitleIndex` and display `title`; `cancel` requests cancellation.
+  `play` accepts `fromStart` and returns a local file session with `offline:true`.
+  Its `playback`, `subtitle` and `stop` calls use local data. `sync` compares
+  pending progress to Jellyfin before updating. `keepLocal` and `keepServer`
+  resolve conflicts; both and `remove` require `confirmed:true`.
+  Download and sync jobs return `started:true` and emit `offline.changed`
+  with `server`, `user`, `itemId`, `action`, `message` and `error` on completion.
 
 - `shutdown`: exits the helper through its normal cleanup path. It refuses to
   exit with an active player session or download. The frontend waits for the

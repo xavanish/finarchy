@@ -22,6 +22,7 @@ mod libraries;
 mod local_store;
 mod media;
 mod next_up;
+mod offline;
 mod playback;
 mod plugins;
 mod policy;
@@ -31,6 +32,7 @@ mod recommendations;
 mod servers;
 mod spotlight;
 mod streaming;
+mod syncplay;
 mod tasks;
 mod users;
 use details::{details, fetch_item, subtitle, user_data};
@@ -420,6 +422,7 @@ fn normalize_server(raw: &str) -> Result<String, String> {
 
 #[derive(Clone)]
 struct Playing {
+    offline: bool,
     item_id: String,
     title: String,
     media_source_id: String,
@@ -1060,7 +1063,7 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
         }
         None => media::default_subtitle(state, source, &subtitles),
     };
-    let title = if is_season || is_series {
+    let title = if is_season || is_series || params["together"] == true {
         string_of(&present_item(state, &item), "title")
     } else {
         string_of(params, "title")
@@ -1121,6 +1124,7 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
     // A transcode is negotiated only by an explicit quality choice.
     let url = stream.url;
     state.playing = Some(Playing {
+        offline: false,
         item_id: item_id.clone(),
         title: title.clone(),
         media_source_id,
@@ -1197,6 +1201,10 @@ fn playback_update(state: &mut State, params: &Value) -> Result<Value, String> {
     if params["playSessionId"].as_str() != Some(&playing.play_session_id) {
         return Err("This playback session is no longer active.".into());
     }
+    if playing.offline {
+        offline::checkpoint(state, playing, &playback::Sample::parse(params)?, false)?;
+        return Ok(json!({}));
+    }
     state.reporter.update(
         &playing.play_session_id,
         playback::Sample::parse(params)?,
@@ -1220,19 +1228,26 @@ fn stop_request(state: &mut State, params: &Value) -> Result<Value, String> {
     } else {
         None
     };
+    let mut saved = Ok(());
     if let Some(playing) = state.playing.take() {
-        state.reporter.stop(
-            &playing.play_session_id,
-            sample,
-            params["ended"] == true,
-            params["failed"] == true,
-        );
+        if playing.offline {
+            if let Some(sample) = sample {
+                saved = offline::checkpoint(state, &playing, &sample, params["ended"] == true);
+            }
+        } else {
+            state.reporter.stop(
+                &playing.play_session_id,
+                sample,
+                params["ended"] == true,
+                params["failed"] == true,
+            );
+        }
         notify(
             "playback.changed",
             json!({"playing": false, "itemId": playing.item_id, "playSessionId": playing.play_session_id}),
         );
     }
-    Ok(json!({"playing": false}))
+    saved.map(|_| json!({"playing": false}))
 }
 fn stop(state: &mut State) -> Value {
     stop_request(state, &json!({})).unwrap_or_else(|_| json!({"playing":false}))
@@ -1258,6 +1273,8 @@ fn main() {
     };
 
     // The UI asks for status first; nothing else is needed at startup.
+    let mut together = syncplay::Room::default();
+    let offline = offline::Library::default();
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -1272,6 +1289,12 @@ fn main() {
         let method = string_of(&message, "method");
         let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
 
+        if method == "syncplay" {
+            if let Err(error) = together.request(&state, &params, &id) {
+                reply_error(&id, error);
+            }
+            continue;
+        }
         if method == "shutdown" {
             if state
                 .active_downloads
@@ -1377,6 +1400,7 @@ fn main() {
         }
         let outcome = match method.as_str() {
             "status" => Ok(status(&state)),
+            "offline" => offline.request(&mut state, &params),
             "account" => account::account(&state),
             "profile" => profile::request(&state, &params),
             "users" => users::handle(&state, &params),
@@ -1401,11 +1425,13 @@ fn main() {
             other => Err(format!("unknown method: {other}")),
         };
 
+        together.check_account(&state);
         match outcome {
             Ok(result) => reply(&id, result),
             Err(message) => reply_error(&id, &message),
         }
     }
+    together.close();
     stop(&mut state);
     if let Some(session) = &state.temporary {
         session.saved_reporter.shutdown();

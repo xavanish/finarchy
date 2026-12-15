@@ -27,6 +27,7 @@ pub fn details(state: &State, params: &Value) -> Result<Value, String> {
         return crate::spotlight::summary(state, &id, &item);
     }
     let mut result = present_item(state, &item);
+    result["canDownload"] = json!(item["CanDownload"] == true && state.temporary.is_none());
     let mut backdrops = media::image_urls(state, &item, true);
     backdrops.sort_by_key(|url| !url.contains("/Images/Backdrop?"));
     result["backdropImages"] = json!(backdrops);
@@ -157,6 +158,9 @@ pub fn subtitle(state: &State, params: &Value) -> Result<Value, String> {
         return Err("Playback session changed.".into());
     }
     let index = params["index"].as_i64().ok_or("Invalid subtitle index.")?;
+    if playing.offline {
+        return crate::offline::subtitle(state, playing, index);
+    }
     let track = playing
         .subtitles
         .iter()

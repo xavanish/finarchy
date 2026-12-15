@@ -17,9 +17,35 @@
 - **Spotlight.** See original title logos and automatically framed backdrops. Finarchy compares Jellyfin artwork locally, then lets you play, open details or follow a trailer link from Home.
 - **Keep watching.** Use **Resume** to pick up where you stopped, or jump between TV episodes with **Previous episode** and **Next episode**. **Next Up** appears at the credits when Jellyfin provides a marker, or near the end otherwise. You can cancel the countdown or turn autoplay off in Settings.
 - **Watch your way.** Go fullscreen, switch audio tracks, turn on subtitles, or skip an intro or recap when Jellyfin marks it. Finarchy plays the original file by default. You can ask Jellyfin to convert it to a 1080p, 720p, or 480p stream when needed.
-- **Advanced player (staging).** With `mpv` (tested on 0.42) and `python` installed on Arch, choose **Advanced · mpv ↗** on a movie or episode. This uses Direct Play regardless of the quality selector. The video opens separately; Finarchy remains your remote for tracks, three-band EQ, subtitle scale and delay, decoding, HDR signaling and interpolation. Settings apply to this playback only. In mpv use Space, arrows, M, F and Q to pause, seek or adjust volume, mute, toggle fullscreen and stop.
+- **Advanced player (staging).** Choose **Advanced · mpv** on a movie or episode to Direct Play inside Finarchy. Open **Settings** over the video for tracks, three-band EQ, subtitle scale and delay, decoding, HDR tone mapping and interpolation. Settings apply to this playback only. Use Space to pause, arrows to seek or adjust volume, M to mute, F or double-click for fullscreen and Q to stop.
 - **Subtitle priority.** In Settings → Subtitles, choose your languages in order and prefer external or embedded subtitles within each language. Manual choices and Off still work.
+- **Media requests.** Open **Home → Requests** to search Seerr, request movies or seasons and track their status. Seerr request managers can approve or decline pending requests.
+- **Watch Together.** Use Jellyfin SyncPlay to share playback with others on the same server.
+- **Offline mode.** Save movies and episodes to this device and sync watch progress after reconnecting.
 - **Keep servers separate.** Save up to five Jellyfin connections, each with its own login. Jellyfin administrators can also manage selected user, library, plugin, and task settings.
+
+## Offline mode (staging)
+
+1. With a saved Jellyfin account that allows downloads, open a movie or episode, select subtitles and choose **Save offline**. Wait for **Ready offline** before disconnecting. Cancel or retry interrupted transfers from scratch.
+2. Stay signed in. Open **Home → Downloads** even if Home cannot refresh. Choose **Play offline**, **Resume offline** or **From start**. The built-in player needs to support the original file; there is no offline transcoding. Embedded tracks are included, plus the selected external text subtitle when available.
+3. Finarchy saves progress locally and tries to sync after playback, on reopening and about once a minute while idle. This requires Jellyfin’s item user-data API. Use **Sync now** to retry. If another device changed the position, compare both and confirm which one to keep.
+
+Copies are private to the local OS user and grouped by server and account under `$XDG_DATA_HOME/finarchy` (normally `~/.local/share/finarchy`). They are not encrypted. Sync pending progress, then choose **Remove** to free space before signing out. Removing a copy leaves the server original intact.
+
+## Watch Together (staging)
+
+
+1. Open a movie or episode, choose **Watch Together**, name your group and select **Start group**. Playback starts from the beginning. Pause if you want to wait for friends.
+2. On another device signed in to the same Jellyfin server, choose **Home → Watch Together** and **Join**. Participants need access to the title and SyncPlay permissions. Reverse proxies must support Jellyfin’s `/socket` WebSocket.
+3. Use the built-in player to pause, play or seek for everyone. Audio tracks, volume and subtitles are personal. **Leave group** ends only your participation and saves your position.
+
+This version uses Direct Play for a single movie or episode. Group playback disables automatic Next Up, quality changes and local reconnect. If the connection drops or the group changes titles, rejoin from Home. The optional mpv player runs separately from SyncPlay.
+
+## Connecting Seerr (optional)
+
+With Python 3 installed, enter the base URL of your configured Seerr server, for example `https://seerr.example.org` (not `/api/v1`). HTTP is supported only on `127.0.0.1` and `[::1]`. Choose Jellyfin username or local Seerr email and sign in. These credentials go directly to the Seerr address you enter; Finarchy doesn't reuse your saved Jellyfin token or require an administrator API key. **Disconnect** drops the local session. Switching Finarchy accounts or restarting the shell also clears it.
+
+Requests use the server's standard non-4K settings, permissions, quotas and automatic approval rules. Enable **Alerts** to check your 50 most recently updated requests every two minutes while the Finarchy window is open and playback is idle. The first check establishes a baseline. New availability appears in Finarchy, not as a system notification. Use **Refresh** for current status. If a submission loses its connection, check **My requests** before trying again.
 
 ## Install
 
@@ -33,9 +59,11 @@ In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.
 omarchy plugin add https://github.com/xavanish/finarchy.git --enable
 ```
 
-The [Jellyfin helper](prebuilt/README.md) is bundled, so no Rust build or separate download is needed. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
+This staging source candidate requires `make install` with Rust installed. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
 
-The optional advanced player uses a private pipe, not your personal mpv configuration. Finarchy still reports watch progress. Hardware decoding falls back to software. Display resampling adapts to the current refresh rate without changing desktop modes. **Cadence** lets mpv adjust playback speed by up to 1% (default) or 5% to match the display, for example 24 fps at 50 Hz. Interpolation needs active display sync. HDR depends on the source, GPU, compositor and monitor. A colorspace hint is not confirmation of HDR output. Use regular Play for HLS, automatic reconnect, intro skipping and the integrated fullscreen HUD.
+For the optional embedded player, run `make advanced` in the staging plugin directory with `mpv`, `qt6-base`, `qt6-declarative`, `pkgconf`, `gcc` and `make` installed. It requires Qt Quick's OpenGL renderer. Rebuild the module after incompatible Qt or libmpv upgrades. The normal player doesn't load it.
+
+Finarchy uses libmpv without personal mpv configuration or scripts and reports watch progress to Jellyfin. Hardware decoding falls back to software. **Cadence** limits speed adjustments to 1% or 5% when matching the display. Interpolation needs active display sync. Qt owns display output; the embedded player tone maps HDR video instead of signaling a separate HDR window. Use regular Play for HLS, automatic reconnect and intro skipping.
 
 ### Build from source
 

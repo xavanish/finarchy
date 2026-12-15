@@ -14,8 +14,20 @@ The UI harness needs Quickshell, Omarchy's installed shell modules, Qt Multimedi
 
 ```sh
 FINARCHY_TEST_SCENARIO=home-personalization tests/ui-check
+FINARCHY_TEST_SCENARIO=offline tests/ui-check
+make advanced
+FINARCHY_TEST_SCENARIO=advanced tests/ui-check
 FINARCHY_TEST_SCENARIO=streaming FINARCHY_TEST_PLATFORM=wayland tests/ui-check
 ```
+
+The advanced scenario starts Sway with a private headless Wayland output for
+OpenGL. It checks pixels from the embedded surface, fullscreen, the settings
+overlay, playback controls and progress using a generated clip and null audio.
+
+The offline scenario uses the release helper from `make test`, an isolated profile
+and a generated movie. The loopback fixture rejects requests after the download.
+The test plays the local file, stops, checks for pending progress and restores
+the fixture to verify automatic synchronization on reopening.
 
 Other scenarios include `ui`, `fullscreen`, `theme`, `branding`, `poster-indicators`, and `dashboard-scan`. Offscreen uses a stand-in surface for the layer-shell panel and does not prove native video rendering. Wayland tests open a temporary window. Some broad native runs have shown focus and timing sensitivity.
 

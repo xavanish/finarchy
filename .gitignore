@@ -1,6 +1,7 @@
 # Rust build products and the locally installed executable.
 /target/
 /bin/
+/ui/mpv/libfinarchyvideo.so
 
 # Python test caches and local environments.
 __pycache__/

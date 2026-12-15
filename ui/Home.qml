@@ -8,6 +8,7 @@ Item {
   id: root
   required property var service
   signal shortcutsRequested()
+  signal requestsRequested()
   readonly property var preferences: service.clientSettings || ({})
   readonly property bool customLayout: HomeLayout.custom(preferences)
   readonly property var suggestions: service.homeSuggestions || ({})
@@ -66,19 +67,57 @@ Item {
       id: layout
       width: parent.width
       spacing: Style.space(24)
-      Row {
-        spacing: Style.space(8)
-        Button {
-          objectName: "homeRefresh"
-          text: root.service.loading ? "Refreshing…" : "Refresh"
-          bordered: true
-          onClicked: if (!root.service.loading) {root.service.refreshBranding();root.service.refresh()}
+      Item {
+        width: parent.width
+        height: Math.max(primary.height, social.y + social.height)
+        Row {
+          id: primary
+          spacing: Style.space(8)
+          Button {
+            objectName: "homeRefresh"
+            text: root.service.loading ? "Refreshing…" : "Refresh"
+            bordered: true
+            onClicked: if (!root.service.loading) {root.service.refreshBranding();root.service.refresh()}
+          }
+          Button {
+            objectName: "finarchyShortcutHelpButton"
+            text: "?"
+            tooltipText: qsTr("Shortcuts")
+            Accessible.name: tooltipText
+            focusable: true
+            width: height
+            radius: height / 2
+            horizontalPadding: 0
+            bordered: true
+            onClicked: root.shortcutsRequested()
+          }
+          Button {
+            objectName: "finarchyDownloads"
+            visible: !!root.service.downloads && !root.service.temporaryConnectionId
+            text: qsTr("Downloads")
+            bordered: true
+            onClicked: root.service.downloads.show()
+          }
         }
-        Button {
-          objectName: "finarchyShortcutHelpButton"
-          text: qsTr("Shortcuts")
-          bordered: true
-          onClicked: root.shortcutsRequested()
+        Row {
+          id: social
+          anchors.right: parent.right
+          y: primary.width + width + spacing > parent.width ? primary.height + spacing : 0
+          spacing: Style.space(8)
+          Button {
+            objectName: "finarchyRequestsButton"
+            text: qsTr("Requests")
+            bordered: true
+            enabled: !root.service.serverBusy
+            onClicked: root.requestsRequested()
+          }
+          Button {
+            objectName: "finarchyJoinGroup"
+            text: qsTr("Watch Together")
+            bordered: true
+            enabled: !!root.service.together && root.service.together.allowed
+            onClicked: root.service.together.show(null)
+          }
         }
       }
       Text {

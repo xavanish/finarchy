@@ -7,6 +7,17 @@ ShellRoot {
   property int step: 0
   property var reports: []
   property var finalSample
+  property bool captured: false
+  property double clickedAt: 0
+  property var pending
+  Timer {
+    id: reply
+    interval: 250
+    onTriggered: {
+      test.check(!!test.find(app.data[0].contentItem,"finarchyAdvancedPlayer"),"player appears before the server replies")
+      test.pending(fixture.clip,"")
+    }
+  }
   function find(item, name) {
     if (item.objectName === name) return item
     for (var child of item.children || []) {
@@ -37,7 +48,8 @@ ShellRoot {
     function call(method, params, callback) {
       if (method === "play") {
         test.check(params.quality === "direct" && params.subtitleIndex === 6, "Details selects Direct Play with chosen subtitles")
-        callback(clip,"")
+        test.pending=callback
+        reply.start()
       }
       if (method === "subtitle") callback({cues:[{start:0,end:5800,text:"Example"}]},"")
       if (method === "playback") test.reports.push(params)
@@ -51,17 +63,40 @@ ShellRoot {
       var content = app.data[0].contentItem
       var player = test.find(content,"finarchyAdvancedPlayer")
       if (test.finalSample) {
+        if (test.step===4) {
+          test.check(!test.finalSample.failed && !app.playbackFullscreen && !player,"Stop restores the details page after reopening")
+          Qt.quit()
+          return
+        }
         test.check(test.step === 3 && test.finalSample.positionMs >= 2400 && !test.finalSample.failed, "mpv quit saves last position")
-        Qt.quit()
+        test.finalSample=null
+        fixture.handleLine(JSON.stringify({method:"playback.sync",params:{userId:fixture.userId,
+          server:fixture._syncServer,version:1,playSessionId:"fixture",finished:true,state:"saved",pending:0,recovery:0}}))
+        test.step=4
       } else if (!player) {
         var button = test.find(content,"finarchyAdvancedPlay")
-        if (button && button.visible && button.enabled && !fixture.playing) button.clicked()
+        if (button && button.visible && button.enabled && !fixture.playing) {test.clickedAt=Date.now();button.clicked()}
       } else if (test.step === 0 && player.ready && player.state.sid > 0) {
+        console.log("Paused frame ready after simulated 250 ms server delay (ms):",Date.now()-test.clickedAt)
+        test.check(!player.settingsPopup.visible,"settings closed on entry")
+        player.grabToImage(result=>{
+          test.captured=result.saveToFile(Quickshell.env("FINARCHY_TEST_DIR")+"/embedded.png")
+        })
+        test.step=-1
+      } else if (test.step===-1 && test.captured) {
+        test.find(player,"advancedFullscreen").clicked()
+        test.step=-2
+      } else if (test.step===-2 && app.playbackFullscreen) {
+        test.check(player.fullscreen,"fullscreen uses Finarchy's window")
+        test.find(player,"advancedFullscreen").clicked()
         test.check(test.reports[0].action === "start" && player.position >= 900 && player.position < 1200, "paused resume and start report")
         test.check(player.state.pause && player.state.mute && player.state.volume === 35 && player.audio === 7, "mute, volume and audio track")
         test.check(player.subtitle === 6 && !player.warning, "external SRT loaded by mpv")
-        test.check(player.hdrHint, "HDR signaling requested")
-        player.set("target-colorspace-hint",false)
+        test.check(player.initialized && player.width===player.parent.width,"embedded surface fills the player")
+        test.find(player,"advancedSettings").clicked()
+        test.check(player.settingsPopup.visible,"settings open over the video")
+        player.settingsPopup.close()
+        player.set("tone-mapping","hable")
         player.set("interpolation",true)
         player.set("video-sync-max-video-change",5)
         player.selectSubtitle(-1)
@@ -69,11 +104,11 @@ ShellRoot {
         player.set("sub-delay",0.5)
         player.updateEq([2,-1,3])
         player.set("pause",false)
-        test.step++
+        test.step=1
       } else if (test.step === 1 && player.position >= 1700) {
         test.check(player.audio === 4 && player.state["sub-delay"] === 0.5 && !player.state.sid, "audio switch, subtitle timing and Off")
         test.check(player.state.af.length === 3 && !player.warning, "three active EQ filters")
-        test.check(!player.hdrHint && player.state.interpolation && player.state["video-sync-max-video-change"] === 5, "mpv acknowledged display options")
+        test.check(player.state["tone-mapping"]==="hable" && player.state.interpolation && player.state["video-sync-max-video-change"] === 5, "mpv acknowledged display options")
         player.send(["seek",2.5,"absolute"])
         test.step++
       } else if (test.step === 2 && player.position >= 2500 && test.reports.some(r => r.action === "checkpoint")) {
@@ -81,6 +116,8 @@ ShellRoot {
         console.log("Decoder:",player.state["hwdec-current"],"Display sync:",player.state["display-sync-active"])
         test.step++
         player.send(["quit"])
+      } else if (test.step===4 && player.ready) {
+        test.find(player,"advancedStop").clicked()
       }
     }
   }

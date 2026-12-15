@@ -1,7 +1,5 @@
 import QtQuick
 import QtQuick.Controls as Controls
-import Quickshell
-import Quickshell.Io
 import qs.Commons
 import qs.Ui
 import "theme" as Commons
@@ -10,13 +8,35 @@ Item {
   id: root
   objectName: "finarchyAdvancedPlayer"
   required property var service
-  readonly property bool headless: !service.backendEnabled && Quickshell.env("QT_QPA_PLATFORM") === "offscreen"
-  readonly property bool controlsShown: false
+  property bool fullscreen: false
+  readonly property alias settingsPopup: settings
+  function updateDisplay() {
+    if (!launched || !surface.item) return
+    var rate = surface.item.refreshRate()
+    if (rate > 0) set("display-fps-override",rate)
+  }
+  Connections {
+    target:root.Window.window
+    function onScreenChanged() { root.updateDisplay() }
+  }
+  function positionCaptions() {
+    if (launched && prefs.subtitlePosition !== "Top" && height > 0)
+      set("sub-pos", controlsShown ? Math.max(50, 100 - Math.ceil(transportHeight*100/height)) : 100)
+  }
+  onControlsShownChanged:positionCaptions()
+  onTransportHeightChanged:positionCaptions()
+  onHeightChanged:positionCaptions()
+  signal fullscreenRequested()
+  property bool awake: true
+  readonly property bool controlsShown: awake || !ready || !!state.pause || settings.opened || hudHover.hovered
+  readonly property real transportHeight: transport.height
+  property bool initialized: false
+  property bool launched: false
+  property bool unavailable: false
   readonly property var prefs: service.clientSettings || ({})
-  property var session
+  property var session: null
   property var state: ({})
   readonly property bool cpuOnly: String(state.hwdec) === "no"
-  readonly property bool hdrHint: state["target-colorspace-hint"] === true
   property bool ready: false
   property bool stopping: false
   property int subtitle: -1
@@ -30,11 +50,18 @@ Item {
   readonly property double duration: Math.round((state.duration || 0) * 1000) || (session || {}).durationMs || 0
 
   function send(command, id) {
-    if (bridge.running && !stopping)
-      bridge.write(JSON.stringify({command:command, request_id:id || 0}) + "\n")
+    if (surface.item && !stopping)
+      surface.item.write(JSON.stringify({command:command, request_id:id || 0}) + "\n")
   }
   function set(name, value) { send(["set_property", name, value], 1) }
   function launch() {
+    if (!service.playing?.advanced || stopping || launched) return
+    session = service.playing
+    if (unavailable) { finish(true,false); return }
+    if (!initialized) return
+    launched = true
+    updateDisplay()
+    positionCaptions()
     var volume = session.startVolume ?? prefs.defaultVolume ?? 80
     set("volume", volume)
     set("mute", !!session.startMuted)
@@ -52,7 +79,7 @@ Item {
     var properties = ["pause","volume","mute","aid","sid","seekable","duration","time-pos",
                       "hwdec-current","container-fps","display-fps","display-sync-active",
                       "video-params/gamma","video-target-params/gamma","sub-delay","af",
-                      "interpolation","hwdec","target-colorspace-hint","video-sync-max-video-change"]
+                      "interpolation","hwdec","tone-mapping","video-sync-max-video-change"]
     properties.forEach((key,i) => send(["observe_property", i + 1, key]))
     send(["loadfile", session.url, "replace", -1, {start:String((session.positionMs || 0) / 1000)}], 2)
   }
@@ -66,8 +93,8 @@ Item {
     if (ready && !stopping && session.reportProgress) service.reportPlayback(action, sample())
   }
   function finish(failed, ended) {
-    if (stopping || service.playing !== session) return
-    if (failed) service.lastError = qsTr("Advanced playback stopped unexpectedly. Check mpv and Python 3, or use Play.")
+    if (stopping || !session || service.playing !== session) return
+    if (failed) service.lastError = unavailable ? qsTr("Embedded mpv is unavailable. Build the video module with make advanced, or choose Play.") : qsTr("Advanced playback stopped unexpectedly. Try Play.")
     service.stop(failed ? {failed:true} : ended ? {ended:true} : {})
   }
   function receive(msg) {
@@ -137,27 +164,35 @@ Item {
       root.send(["sub-add","memory://"+srt,"select","Finarchy"],token+10)
     })
   }
-  Component.onCompleted: {
-    session = service.playing
-    bridge.running = true
+  Component.onCompleted: { forceActiveFocus(); Qt.callLater(launch) }
+  Rectangle { anchors.fill: parent; color:"black" }
+  Loader {
+    id: surface
+    anchors.fill: parent
+    // Load through the real file URL: Quickshell's virtual qs: imports
+    // cannot resolve a local native Qt plugin.
+    source: "file://" + root.service.pluginDir + "/ui/MpvSurface.qml"
+    onStatusChanged: if (status===Loader.Error) {root.unavailable=true; Qt.callLater(root.launch)}
   }
-  Process {
-    id: bridge
-    command: ["/usr/bin/python3","-I", root.service.pluginDir + "/scripts/mpv-bridge.py"].concat(root.headless ? ["--headless"] : [])
-    stdinEnabled: true
-    onStarted: root.launch()
-    stdout: SplitParser { onRead: line => root.receive(JSON.parse(line)) }
-    onExited: (code,status) => root.finish(code !== 0 || !root.ready, false)
+  Connections {
+    target: surface.item
+    function onInitialized() { root.initialized=true; root.launch() }
+    function onLine(text) { root.receive(JSON.parse(text)) }
+    function onFailed() {
+      if (root.launched) root.finish(!root.ready,false)
+      else { root.unavailable=true; root.launch() }
+    }
   }
   Connections {
     target: root.service
+    function onPlayingChanged() { root.launch() }
     function onPlaybackStopping() {
       if (root.ready && root.session.reportProgress) root.service.updatePlayback(root.sample())
       root.send(["quit"])
       root.stopping = true
     }
   }
-  Timer { interval: 20000; running: !root.ready && !root.stopping; onTriggered: root.finish(true,false) }
+  Timer { interval: 20000; running: !!root.session && !root.ready && !root.stopping; onTriggered: root.finish(true,false) }
   Timer { id: changed; interval: 200; onTriggered: root.report("progress") }
   Timer { interval: 1000; repeat: true; running: root.ready && !root.state.pause; onTriggered: root.report("checkpoint") }
 
@@ -180,17 +215,99 @@ Item {
     var filters = gains.map((gain,i) => "lavfi=[equalizer=f="+[100,1000,8000][i]+":t=o:w=2:g="+gain+"]")
     set("af", gains.some(g => g !== 0) ? filters.join(",") : "")
   }
-  Flickable {
-    anchors.fill: parent
+  function reveal() { awake=true; hide.restart() }
+  function seek(seconds) { if (state.seekable) send(["seek",seconds,"relative"]) }
+  Timer { id:hide; interval:2600; running:true; onTriggered:root.awake=false }
+  Keys.onPressed: event => {
+    if (settings.visible) return
+    switch(event.key) {
+    case Qt.Key_Space: root.send(["cycle","pause"]); break
+    case Qt.Key_Left: root.seek(-(prefs.seekBack || 15)); break
+    case Qt.Key_Right: root.seek(prefs.seekForward || 15); break
+    case Qt.Key_Up: case Qt.Key_Down: root.send(["add","volume",event.key===Qt.Key_Up ? 5 : -5]); break
+    case Qt.Key_F: root.fullscreenRequested(); break
+    case Qt.Key_M: root.send(["cycle","mute"]); break
+    case Qt.Key_Q: root.service.stop(); break
+    default:return
+    }
+    event.accepted=true
+    root.reveal()
+  }
+  MouseArea {
+    anchors.fill:parent
+    hoverEnabled:true
+    cursorShape:root.controlsShown ? Qt.ArrowCursor : Qt.BlankCursor
+    onPositionChanged:root.reveal()
+    onClicked:{root.forceActiveFocus();root.reveal();if(root.ready && root.prefs.clickPause!==false) singleClick.restart()}
+    onDoubleClicked:{singleClick.stop();root.fullscreenRequested()}
+    onWheel:event=>{if(root.prefs.wheelVolume!==false) root.send(["add","volume",event.angleDelta.y>0 ? 5 : -5]);root.reveal()}
+  }
+  Timer { id:singleClick; interval:Qt.styleHints.mouseDoubleClickInterval; onTriggered:root.send(["cycle","pause"]) }
+  DetailText {
+    anchors.centerIn:parent; visible:!root.ready
+    text:qsTr("Opening video…"); color:"white"
+  }
+  Rectangle {
+    id:transport
+    anchors { left:parent.left; right:parent.right; bottom:parent.bottom }
+    height:bar.height+Style.space(24)
+    color:Qt.alpha(Commons.Color.background,0.93)
+    opacity:root.controlsShown ? 1 : 0
+    visible:opacity>0
+    Behavior on opacity { NumberAnimation { duration:Style.duration(140) } }
+    HoverHandler {id:hudHover}
+    Column {
+      id:bar
+      anchors.centerIn:parent
+      width:parent.width-Style.space(24)
+      spacing:Style.space(4)
+      DetailText {width:parent.width; maximumLineCount:1; elide:Text.ElideRight; text:root.warning || root.session?.title || ""}
+      Row {
+        width:parent.width; spacing:Style.space(8)
+        DetailText {id:elapsed; anchors.verticalCenter:parent.verticalCenter; text:root.timestamp(root.position).slice(0,8)}
+        Controls.Slider {
+          width:Math.max(1,parent.width-elapsed.width-total.width-parent.spacing*2)
+          enabled:root.ready && !!root.state.seekable
+          to:Math.max(1,root.duration)
+          value:root.position
+          live:false
+          onMoved:if(!pressed)root.send(["seek",value/1000,"absolute"])
+          onPressedChanged:if(!pressed)root.send(["seek",valueAt(position)/1000,"absolute"])
+        }
+        DetailText {id:total; anchors.verticalCenter:parent.verticalCenter; text:root.timestamp(root.duration).slice(0,8)}
+      }
+      Flow {
+        width:parent.width
+        spacing:Style.space(6)
+        Button { bordered:true; text:root.state.pause ? qsTr("Play") : qsTr("Pause"); enabled:root.ready; onClicked:root.send(["cycle","pause"]) }
+        Button { objectName:"advancedStop"; bordered:true; text:qsTr("Stop"); onClicked:root.service.stop() }
+        Button { bordered:true; text:root.state.mute ? qsTr("Unmute") : qsTr("Mute"); onClicked:root.send(["cycle","mute"]) }
+        Controls.Slider { visible:bar.width>Style.space(620); width:Style.space(126); to:100; value:root.state.volume || 0; onMoved:root.set("volume",value) }
+        Button { objectName:"advancedSettings"; bordered:true; text:qsTr("Settings"); enabled:root.ready; onClicked:settings.open() }
+        Button { objectName:"advancedFullscreen"; bordered:true; text:root.fullscreen ? qsTr("Exit fullscreen") : qsTr("Fullscreen"); enabled:root.ready; onClicked:root.fullscreenRequested() }
+      }
+    }
+  }
+  Controls.Popup {
+    id:settings
+    objectName:"advancedSettingsPopup"
+    anchors.centerIn:parent
+    width:Math.min(root.width-Style.space(20),Style.space(620))
+    height:Math.min(root.height-Style.space(20),Style.space(660))
+    padding:Style.space(16)
+    modal:true; focus:true
+    background:Rectangle {color:Commons.Color.background; radius:Style.space(12); border.color:Commons.Color.popups.border}
+    onClosed:{root.forceActiveFocus();root.reveal()}
+    contentItem:Flickable {
     clip: true
     contentHeight: panel.height
     boundsBehavior: Flickable.StopAtBounds
     Column {
       id: panel
       anchors.horizontalCenter: parent.horizontalCenter
-      width: Math.min(root.width,Style.space(700))
+      width: settings.availableWidth
       spacing: Style.space(12)
-      DetailText { width: parent.width; text: (root.session || {}).title || "Finarchy"; font.pixelSize: Style.space(24); font.bold: true }
+      Button {text:qsTr("Done");bordered:true;onClicked:settings.close()}
       DetailText {
         width: parent.width
         color: Commons.Color.accent
@@ -205,21 +322,6 @@ Item {
           .arg(root.state["video-params/gamma"] || "—").arg(root.state["video-target-params/gamma"] || "—")
       }
       DetailText { width: parent.width; visible: !!text; text: root.warning; color: Commons.Color.urgent }
-      Adjustment {
-        label: root.timestamp(root.position).slice(0,8)
-        enabled: root.ready && !!root.state.seekable
-        to: Math.max(1,root.duration)
-        value: root.position
-        onAdjusted: amount => root.send(["seek", amount / 1000, "absolute"])
-      }
-      Flow {
-        width: parent.width
-        spacing: Style.space(8)
-        Button { bordered:true; text:root.state.pause ? qsTr("Play") : qsTr("Pause"); enabled:root.ready; onClicked:root.send(["cycle","pause"]) }
-        Button { bordered:true; text:qsTr("Fullscreen ↗"); enabled:root.ready; onClicked:root.send(["cycle","fullscreen"]) }
-        Button { bordered:true; text:root.state.mute ? qsTr("Unmute") : qsTr("Mute"); onClicked:root.send(["cycle","mute"]) }
-        Button { bordered:true; text:qsTr("Stop"); onClicked:root.service.stop() }
-      }
       Column {
         width: parent.width
         enabled: root.ready
@@ -235,8 +337,8 @@ Item {
           }
           Button {
             bordered: true
-            text: root.hdrHint ? qsTr("HDR hint: On") : qsTr("HDR hint: Off")
-            onClicked: root.set("target-colorspace-hint",!root.hdrHint)
+            text: root.state["tone-mapping"]==="hable" ? qsTr("HDR mapping: Hable") : qsTr("HDR mapping: Auto")
+            onClicked: root.set("tone-mapping",root.state["tone-mapping"]==="hable" ? "auto" : "hable")
           }
           Button {
             bordered: true
@@ -269,6 +371,7 @@ Item {
         Adjustment { id:size; label:qsTr("Scale %1×").arg(value.toFixed(2)); from:0.5; to:2; step:0.05; value:Math.max(0.5,Math.min(2,(root.prefs.subtitleSize || 24)/24)); onAdjusted: amount => root.set("sub-scale",amount) }
         Adjustment { label:qsTr("Delay %1 s").arg(value.toFixed(1)); from:-5; to:5; step:0.1; onAdjusted: amount => root.set("sub-delay",amount) }
       }
+    }
     }
   }
 }

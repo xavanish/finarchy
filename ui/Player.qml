@@ -57,7 +57,8 @@ Rectangle {
   }
 
   readonly property var session: service.playing
-  readonly property bool episodicPlayback: !!session && session.type === "Episode" && !!session.seriesId
+  readonly property var room: session && session.together ? service.together : null
+  readonly property bool episodicPlayback: !room && !!session && session.type === "Episode" && !!session.seriesId
   readonly property var preferences: service.clientSettings || ({})
   property bool userMuted: !!session && session.startMuted === true
   function configuredVolume() {
@@ -97,6 +98,7 @@ Rectangle {
     forceActiveFocus()
   }
   function updateNextUpPreview() {
+    if (room) return
     if(!session || session.type!=="Episode" || !session.seriesId || !resumeApplied || !hasPlayed || ending || reconnecting || durationMs<=0 || (session.startPaused===true && !restorePauseSettled))return
     if (media.position >= nextUpStartMs && media.position < durationMs && media.playbackState === MediaPlayer.PlayingState)
       service.prepareNextUp(session, root.sample())
@@ -214,6 +216,7 @@ Rectangle {
     // requested timeline after priming, rather than saving that warm-up advance.
     if(Math.abs(media.position-root.resumeTarget)>250)media.setPosition(root.resumeTarget)
     root.restorePauseSettled=true;pauseFrameDeadline.stop();root.maybeStart()
+    if (root.room) groupPlayback.prepared()
   }}
   Timer{id:pauseFrameDeadline;interval:20000;onTriggered:{
     if(!root.pausePriming)return
@@ -284,6 +287,7 @@ Rectangle {
 
   function interruptedDirectPlayback() {
     if (stopping || sourceCleared || ending || reopenSource.running) return
+    if (room) { room.fail(qsTr("Watch Together was interrupted. Rejoin to resume.")); return }
     var checkpoint = reconnecting ? reconnectSample : Object.assign(sample(), {
       positionMs: directPosition,
       audioIndex: requestedAudio >= 0 ? requestedAudio : (selectedAudio >= 0 ? selectedAudio : session.defaultAudioIndex)
@@ -334,6 +338,10 @@ Rectangle {
     root.revealControls()
     if(reconnecting || !media.seekable || durationMs<=0)return
     var target = Math.max(0,Math.min(durationMs,position))
+    if (room) { groupPlayback.requestSeek(target); return }
+    applySeek(target)
+  }
+  function applySeek(target) {
     if (directHttp) {
       directSeekTarget = target
       directProgressAt = Date.now()
@@ -376,6 +384,10 @@ Rectangle {
   }
   Timer { id: volumeFeedback; interval: 1200 }
   function togglePause() {
+    if (room) {
+      if (!pausePriming) room.send(media.playbackState === MediaPlayer.PlayingState ? "pause" : "play")
+      return
+    }
     root.revealControls()
     if (reconnecting) return
     root.wantsPlayback = root.pausePriming || media.playbackState !== MediaPlayer.PlayingState
@@ -427,7 +439,7 @@ Rectangle {
     if (index < 0) return
     var track = (root.session.subtitles || []).find(t => t.index === index)
     if (!track) return
-    if (!track.text && !track.external && track.nativeIndex < media.subtitleTracks.length) {
+    if ((!track.text || root.session.offline) && !track.external && track.nativeIndex >= 0 && track.nativeIndex < media.subtitleTracks.length) {
       media.activeSubtitleTrack = track.nativeIndex
       return
     }
@@ -470,6 +482,14 @@ Rectangle {
   Keys.onRightPressed: seek(media.position + seekForwardMs)
   Component.onCompleted: { forceActiveFocus(); revealControls() }
 
+  readonly property var playbackMedia: media
+  GroupPlayback {
+    id: groupPlayback
+    player: root
+    media: root.playbackMedia
+    room: root.room
+  }
+
   MediaPlayer {
     id: media
     objectName: "finarchyMediaPlayer"
@@ -504,8 +524,8 @@ Rectangle {
     onActiveTracksChanged:root.syncAudio()
     onSeekableChanged: if(root.resumeApplied) root.beginPlayback()
     onPositionChanged: {
-      if(playbackState !== MediaPlayer.StoppedState)root.lastPosition=position
-      root.observeDirectPosition(position)
+      if(playbackState !== MediaPlayer.StoppedState)root.lastPosition=media.position
+      root.observeDirectPosition(media.position)
       root.updateNextUpPreview()
     }
     onPlaybackStateChanged: {
@@ -803,11 +823,28 @@ Rectangle {
       }
       QualitySelector {
         id:qualitySelector
+        visible:!root.room && !root.session?.offline
         quality:(root.session || {}).quality || "direct"
         width:Math.min(parent.width,Style.space(360))
         enabled:root.controlsShown && !root.reconnecting
         onQualityChosen:value=>{root.revealControls();if(value!==((root.session || {}).quality || "direct"))root.service.changePlaybackOptions(value,root.selectedAudio,root.sample())}
         Keys.onPressed:event=>{root.revealControls();event.accepted=false}
+      }
+      Button {
+        visible:!!root.room
+        objectName:"finarchyLeaveGroup"
+        text:qsTr("Leave group")
+        bordered:true
+        onClicked:root.service.stop()
+      }
+      DetailText { visible:!!root.session?.offline; text:qsTr("Offline"); color:"white" }
+      DetailText {
+        visible:!!root.room
+        width:Math.min(parent.width,Style.space(320))
+        color:"white"
+        text:root.room ? [root.room.groupName,root.room.status,root.room.members.join(", ")].filter(Boolean).join(" · ") : ""
+        maximumLineCount:2
+        elide:Text.ElideRight
       }
       AudioSelector {
         id:audioSelector

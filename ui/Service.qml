@@ -168,6 +168,11 @@ Item {
   property int _profileGeneration: 0
   property bool mpv: false
   property var playing: null
+  property bool advancedOpening: false
+  readonly property alias together: watchGroup
+  SyncPlay { id: watchGroup; service: root }
+  readonly property alias downloads: offlineStore
+  OfflineStore { id: offlineStore; service: root }
   property bool nextUpOpen:false
   property bool nextUpBusy:false
   property var nextUpItem:null
@@ -246,6 +251,8 @@ Item {
       return
     }
 
+    if (message.method === "syncplay") watchGroup.receive(message.params || {})
+    if (message.method === "offline.changed") offlineStore.changed(message.params || {})
     if (message.method === "task.finished") {
       var task = message.params || {}
       if (task.error) root.lastError = String(task.error)
@@ -303,6 +310,7 @@ Item {
       root.clientSettingsError = root.configured ? String(status.clientSettingsError || "") : ""
     }
     if (accountChanged) {
+      root.advancedOpening = false
       root.interruptedPlayback = null
       root._userDataGeneration++; root.userDataLoading=false
       root._homeGeneration++
@@ -1354,6 +1362,7 @@ Item {
 
   function play(item, fromStart, options) {
     if (!item || root.backendActionPending) return
+    if (watchGroup.active && !(options && options.together)) return
     if (root.interruptedPlayback && (fromStart || item.id !== root.interruptedPlayback.item.id))
       root.interruptedPlayback = null
     var keepFullscreen=!!(options && options.keepFullscreen)
@@ -1362,11 +1371,13 @@ Item {
     if (item.isFolder && item.type !== "Season" && item.type !== "Series") { browse(item, false); return }
     root.lastError = ""
     if (root.playing) stop({keepFullscreen:keepFullscreen})
-    if(root.playbackSyncPending || root.playbackSyncError || root.playbackRecoveryCount>0) {root._playAfterSync={item:item,fromStart:fromStart,options:options};return}
+    var local = !!(options && options.offline)
+    if(!local && (root.playbackSyncPending || root.playbackSyncError || root.playbackRecoveryCount>0)) {root._playAfterSync={item:item,fromStart:fromStart,options:options};return}
     var generation = ++root._playGeneration
     var navigation=root._nextUpGeneration,server=root.server,user=root.userId
     var quality=options&&options.quality || root.playbackQuality
     var params={itemId:item.id,title:item.title,fromStart:fromStart===true,quality:quality,confirmed:quality!=="direct"}
+    if (options && options.together) params.together = true
     if(options && options.subtitleIndex!==undefined)params.subtitleIndex=options.subtitleIndex
     // Let the backend select from the resolved episode rather than passing
     // the series or season page's empty selector as an explicit Off.
@@ -1375,9 +1386,25 @@ Item {
       params.subtitleIndex=root.selectedSubtitle
     if(options && options.expectedSeriesId)params.expectedSeriesId=options.expectedSeriesId
     if(options){if(options.audioIndex!==undefined)params.audioIndex=options.audioIndex;if(options.startPaused!==undefined)params.startPaused=options.startPaused;if(options.startVolume!==undefined)params.startVolume=options.startVolume}
-    call("play", params, function (result, error) {
+    if (local) params = {action:"play",itemId:item.id,fromStart:fromStart===true}
+    // Start the video surface while Jellyfin verifies access and resume data.
+    root.advancedOpening = !!options?.advanced
+    call(local ? "offline" : "play", params, function (result, error) {
+      if (generation === root._playGeneration && (error || navigation!==root._nextUpGeneration))
+        root.advancedOpening = false
       if (generation !== root._playGeneration || navigation!==root._nextUpGeneration || server!==root.server || user!==root.userId) return
-      if (error) { root.lastError = error; root.transitioningNext=false; return }
+      if (error) {
+        root.lastError = error
+        root.transitioningNext=false
+        if (params.together) watchGroup.fail(error)
+        if (local) offlineStore.message = error
+        return
+      }
+      if (params.together) {
+        result.together = true
+        result.startPaused = true
+        result.positionMs = options.positionMs
+      }
       root.interruptedPlayback = null
       // Jellyfin can discard early progress under its resume policy. Only the
       // explicit interrupted Resume can use the local sample, and a server
@@ -1392,7 +1419,9 @@ Item {
       root.episodeNeighbors = null
       root.episodeNavigationError = ""
       root.playing = result
+      root.advancedOpening = false
       root.transitioningNext=false
+      if (result.offline) return
       if (result.durationMs > 0) {
         call("playbackSegments", {playSessionId: result.playSessionId}, function(markers, markerError) {
           if (!markerError && root.playing && root.playing.playSessionId === result.playSessionId
@@ -1528,7 +1557,10 @@ Item {
     var id = sample.playSessionId
     var params=Object.assign(serverPlaybackSample(sample),{action:action})
     call("playback",params,function(result,error) {
-      if(error && root.playing && root.playing.playSessionId === id) root.playbackSyncError=error
+      if(error && root.playing && root.playing.playSessionId === id) {
+        if (root.playing.offline) root.notice = error
+        else root.playbackSyncError=error
+      }
     })
   }
 
@@ -1575,7 +1607,9 @@ Item {
   }
 
   function stop(options) {
-    var ended=root.playing && options && options.ended===true && options.failed!==true && root.playing.type==="Episode" && root.playing.seriesId
+    root.advancedOpening = false
+    if (watchGroup.active) watchGroup.leave()
+    var ended=root.playing && !root.playing.together && options && options.ended===true && options.failed!==true && root.playing.type==="Episode" && root.playing.seriesId
     var endedItem=root.playing
     // Capture before Next Up/transition flags replace and destroy the Player.
     root.playbackStopping()
@@ -1589,14 +1623,21 @@ Item {
     if(root.playing && root.playing.playSessionId) args.playSessionId=root.playing.playSessionId
     var nextUpSample=Object.assign({},args)
     args=serverPlaybackSample(args)
-    if(endedItem&&((endedItem.reportProgress!==false&&root._playbackSample)||endedItem.playMethod==="Transcode")){root._awaitingStopId=args.playSessionId;root.playbackSyncPending=true}
+    if(endedItem&&!endedItem.offline&&((endedItem.reportProgress!==false&&root._playbackSample)||endedItem.playMethod==="Transcode")){root._awaitingStopId=args.playSessionId;root.playbackSyncPending=true}
     root.playing = null
     root._playbackSample = null
     root.episodeNeighbors = null
     root.episodeNavigationError = ""
     if(ended && !dismissed)root.prepareNextUp(endedItem,nextUpSample)
     var server=root.server,user=root.userId
-    call("stop", args, function(result,error) {if(root.server!==server||root.userId!==user)return;if(error)root.playbackSyncError=error;else root.loadNextUp()})
+    call("stop", args, function(result,error) {
+      if(root.server!==server||root.userId!==user)return
+      if (endedItem && endedItem.offline) {
+        if (error) root.notice = error
+        offlineStore.refresh(true)
+      } else if(error)root.playbackSyncError=error
+      else root.loadNextUp()
+    })
   }
 
   // ------------------------------------------------------------- process

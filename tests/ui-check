@@ -25,6 +25,23 @@ PY
   if [[ -z "${FINARCHY_TEST_OUTPUT:-}" ]]; then rm -rf "$WORK"; fi
 }
 trap cleanup EXIT
+# The libmpv surface needs a real GL scene graph, even in an offscreen test.
+# Give it a private Wayland socket and a headless output, never the desktop.
+if [[ "${FINARCHY_TEST_SCENARIO:-}" == advanced && "${FINARCHY_TEST_PLATFORM:-offscreen}" == offscreen ]]; then
+  runtime=$(mktemp -d "$WORK/runtime-XXXXXX")
+  unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK
+  export XDG_RUNTIME_DIR="$runtime" LIBGL_ALWAYS_SOFTWARE=1
+  WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 sway -c /dev/null >"$WORK/sway.log" 2>&1 &
+  server_pid=$!
+  for attempt in {1..100}; do
+    for socket in "$runtime"/wayland-*; do
+      if [[ -S "$socket" ]]; then export WAYLAND_DISPLAY="$socket"; break 2; fi
+    done
+    sleep 0.02
+  done
+  test -S "${WAYLAND_DISPLAY:-}"
+  export FINARCHY_TEST_PLATFORM=wayland
+fi
 for module in Commons services; do
   ln -sfn "/usr/share/omarchy/shell/$module" "$WORK/$module"
 done
@@ -41,8 +58,34 @@ fi
 # Optional source override permits a negative-control run against an old snapshot.
 ln -sfn "${FINARCHY_TEST_UI_ROOT:-$ROOT/ui}" "$WORK/ui"
 SCENARIO="${FINARCHY_TEST_SCENARIO:-ui}"
-case "$SCENARIO" in advanced|ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization|home-paging|spotlight|episode-navigation|subtitle-memory) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
-if [[ "$SCENARIO" == advanced ]]; then ln -sfn "$ROOT/scripts" "$WORK/scripts"; fi
+case "$SCENARIO" in offline|together|requests|advanced|ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization|home-paging|spotlight|episode-navigation|subtitle-memory) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
+if [[ "$SCENARIO" == offline ]]; then
+  export FINARCHY_TEST_BIN="${FINARCHY_TEST_BIN:-$ROOT/target/release/finarchy}"
+  export FINARCHY_BIN="$WORK/backend"
+  rm -f "$WORK/backend"
+  python3 "$ROOT/tests/offline.py" "$WORK" >"$WORK/offline.log" 2>&1 &
+  server_pid=$!
+  for attempt in {1..100}; do [[ ! -x "$WORK/backend" ]] || break; sleep 0.02; done
+  test -x "$WORK/backend"
+fi
+if [[ "$SCENARIO" == together ]]; then
+  export FINARCHY_SYNC_BIN="${FINARCHY_TEST_BIN:-$ROOT/target/release/finarchy}"
+  test -x "$FINARCHY_SYNC_BIN"
+  rm -f "$WORK/sync-ready"
+  python3 "$ROOT/tests/syncplay.py" "$WORK" >"$WORK/sync.log" 2>&1 &
+  server_pid=$!
+  for attempt in {1..100}; do [[ ! -s "$WORK/sync-ready" ]] || break; sleep 0.02; done
+  test -s "$WORK/sync-ready"
+fi
+if [[ "$SCENARIO" == requests ]]; then ln -sfn "$ROOT/scripts" "$WORK/scripts"; fi
+if [[ "$SCENARIO" == requests ]]; then
+  rm -f "$WORK/seerr-port"
+  python3 "$ROOT/tests/seerr.py" "$WORK/seerr-port" &
+  server_pid=$!
+  for attempt in {1..100}; do [[ ! -s "$WORK/seerr-port" ]] || break; sleep 0.02; done
+  read -r port < "$WORK/seerr-port"
+  export FINARCHY_TEST_SEERR="http://127.0.0.1:$port"
+fi
 cp "$ROOT/tests/$SCENARIO.qml" "$WORK/shell.qml"
 if [[ "$SCENARIO" == branding ]]; then printf 'not an image' > "$WORK/retry-logo.png"; fi
 if [[ "$SCENARIO" == spotlight ]]; then
@@ -54,7 +97,7 @@ ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=blue:s=640x360:r=24 \
   -f lavfi -i anullsrc=r=44100:cl=mono -f lavfi -i anullsrc=r=44100:cl=stereo \
   -map 0:v -map 1:a -map 2:a -metadata:s:a:0 language=eng -metadata:s:a:1 language=ell \
   -t 6 -c:v libx264 -pix_fmt yuv420p -c:a aac "$WORK/sample.mp4"
-if [[ "$SCENARIO" == ui || "$SCENARIO" == episode-navigation ]]; then
+if [[ "$SCENARIO" == ui || "$SCENARIO" == episode-navigation || "$SCENARIO" == together ]]; then
   # A longer synthetic clip lets both +/-15s buttons and actual arrow keys seek
   # without hitting EndOfMedia or substituting a mocked seek implementation.
   ffmpeg -hide_banner -loglevel error -y -stream_loop -1 -i "$WORK/sample.mp4" -t 40 -map 0 -c copy "$WORK/transport.mp4"
@@ -88,12 +131,26 @@ export QT_QPA_PLATFORM="${FINARCHY_TEST_PLATFORM:-offscreen}"
 if [[ "$QT_QPA_PLATFORM" == offscreen ]]; then export QT_QUICK_BACKEND=software; fi
 # Snapshot immediately before opening a native test window; restore only if it
 # still exists. Never replace/close the user's application to give tests focus.
-if [[ "$QT_QPA_PLATFORM" == wayland ]]; then
+if [[ "$QT_QPA_PLATFORM" == wayland && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
   hyprctl activewindow -j > "$WORK/focus-before.private.json"
   restore_focus=true
 fi
 # Keep the original 35-second deadline: readiness is not a longer blind sleep.
 timeout 35 quickshell --no-color -p "$WORK/shell.qml" 2>&1 | tee "$WORK/ui.log"
+if [[ "$SCENARIO" == advanced ]]; then
+  grep -q 'PASS: Stop restores the details page after reopening' "$WORK/ui.log"
+  # Verify the generated blue clip reached the embedded Qt surface.
+  ffmpeg -loglevel error -i "$WORK/embedded.png" -vf 'crop=32:32' -pix_fmt rgb24 -f rawvideo - |
+    python3 -c 'import sys; p=sys.stdin.buffer.read(); assert len(p)==3072 and min(p[2::3])>200 and max(p[0::3])<40'
+fi
+if [[ "$SCENARIO" == offline ]]; then
+  grep -q OFFLINE_DONE "$WORK/ui.log"
+  grep -q SYNCED "$WORK/offline.log"
+fi
+if [[ "$SCENARIO" == together ]]; then
+  grep -q 'TOGETHER_DONE' "$WORK/ui.log"
+  grep -q 'BOTH_LEFT' "$WORK/sync.log"
+fi
 if grep -Eq 'TypeError|ReferenceError|Error: |Binding loop|Cannot assign|Unable to assign|ERROR|Failed to load configuration' "$WORK/ui.log"; then
   echo "QML runtime regression detected" >&2
   exit 1

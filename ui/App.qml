@@ -15,7 +15,7 @@ Item {
   property var service: null
   property bool opened: false
   readonly property bool playbackFullscreen: window.fullscreen
-  readonly property bool fullscreenHudShown: !playbackFullscreen || !body.item || body.item.objectName !== "finarchyPlayer" || body.item.controlsShown
+  readonly property bool fullscreenHudShown: !playbackFullscreen || !body.item || !service.playing || body.item.controlsShown
 
   function togglePlaybackFullscreen() {
     if (!opened || !service || !service.playing) return
@@ -27,6 +27,9 @@ Item {
   property int initialProfileTab: 0
   readonly property var navigationDrawer: settingsDrawer
   readonly property var notificationPopup: notifications
+  readonly property var requestsPopup: requests
+  readonly property var togetherPopup: togetherDialog
+  readonly property var downloadsPopup: downloadsDialog
   readonly property bool settingsOpen: !!service && (service.profileOpen || service.dashboardOpen || adminEditing)
   readonly property string settingsPage: !service ? "" : service.profileOpen ? "profile" : service.usersOpen ? "users" : service.librariesOpen ? "libraries" : service.pluginsOpen ? "plugins" : service.tasksOpen ? "tasks" : "dashboard"
   readonly property bool compactSettings: content.width < Style.space(820)
@@ -199,6 +202,9 @@ Item {
   }
 
   function finishClose(backendEnded) {
+    downloadsDialog.close()
+    togetherDialog.close()
+    requests.close()
     pendingAccountNavigation = null
     playbackNavigation.close()
     window.fullscreen = false
@@ -271,7 +277,7 @@ Item {
         if (root.adminEditing) { if (body.item) body.item.requestBack(); return }
         if (root.service && root.service.dashboardOpen) { root.service.closeDashboard(); return }
         if (root.service && (root.service.nextUpOpen || root.service.transitioningNext)) { root.service.cancelNextUp(); return }
-        if (root.service && root.service.playing) {
+        if (root.service && (root.service.playing || root.service.advancedOpening)) {
           if (window.fullscreen) window.fullscreen = false
           else root.service.stop()
           return
@@ -543,7 +549,8 @@ Item {
         sourceComponent: !root.ready ? starting
           : !root.configured ? login
           : root.service.profileOpen ? profileScreen : root.service.usersOpen ? usersScreen : root.service.librariesOpen ? librariesScreen : root.service.pluginsOpen ? pluginsScreen : root.service.tasksOpen ? tasksScreen : root.service.dashboardOpen ? dashboardScreen
-          : root.service.playing ? (root.service.playing.advanced ? advancedPlayback : playback)
+          : root.service.advancedOpening || root.service.playing?.advanced ? advancedPlayback
+          : root.service.playing ? playback
           : (root.service.nextUpOpen || root.service.transitioningNext) ? nextUpScreen : root.service.detail ? detailScreen : root.service.searchOpen ? searchScreen : root.service.libraryPath.length ? libraryScreen : homeScreen
         onLoaded: if (root.service && root.service.profileOpen && item) item.selectedTab = root.initialProfileTab
       }
@@ -603,6 +610,21 @@ Item {
       ShortcutHelp {
         id: shortcutHelp
         parent: Controls.Overlay.overlay
+      }
+      Requests {
+        id: requests
+        parent: Controls.Overlay.overlay
+        service: root.service
+      }
+      TogetherDialog {
+        id: togetherDialog
+        parent: Controls.Overlay.overlay
+        service: root.service
+      }
+      Downloads {
+        id: downloadsDialog
+        parent: Controls.Overlay.overlay
+        service:root.service
       }
 
       Controls.Dialog {
@@ -889,7 +911,11 @@ Item {
       }
       Component {
         id: homeScreen
-        Home { service: root.service; onShortcutsRequested: shortcutHelp.open() }
+        Home {
+          service: root.service
+          onShortcutsRequested: shortcutHelp.open()
+          onRequestsRequested: requests.open()
+        }
       }
 
       Component {id:searchScreen;SearchResults{service:root.service}}
@@ -900,7 +926,14 @@ Item {
       }
 
       Component {id:nextUpScreen;Rectangle{color:"black"}}
-      Component {id:advancedPlayback; AdvancedPlayer {service:root.service}}
+      Component {
+        id: advancedPlayback
+        AdvancedPlayer {
+          service: root.service
+          fullscreen: root.playbackFullscreen
+          onFullscreenRequested: root.togglePlaybackFullscreen()
+        }
+      }
       Component {
         id: playback
         Player {
