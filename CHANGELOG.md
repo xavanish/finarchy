@@ -10,7 +10,7 @@
 - Choose **Play**, **Resume** or **Details** directly from the banner. **Trailer ↗** opens an available trailer externally when you select it.
 - Browse with the on-screen arrows or Left and Right keys. Pause the slideshow for the session, or let it pause automatically while you hover, focus the banner, scroll it out of view or switch windows. Spotlight respects reduced motion.
 - Turn off **Show cinematic Spotlight on Home** in the widget settings to return to a compact Home.
-- Find **Requests** and **Watch Together** at the right of Home, below **Close**. The round **?** button shows a **Shortcuts** tooltip and opens keyboard help.
+- Find **Watch Together** between **Profile** and **Close** in the header. **Requests** and **Downloads** sit together at the right of Home. The round **?** button shows a **Shortcuts** tooltip and opens keyboard help.
 
 ### Advanced player
 
@@ -30,7 +30,7 @@
 
 ### Watch Together — Jellyfin SyncPlay
 
-- Start a named group from movie or episode details. Join an existing group from **Home → Watch Together** and see who is watching.
+- Start a named group from movie or episode details. Join an existing group from **Watch Together** in the header and see who is watching.
 - Share play, pause and seeking in the built-in Direct Play player. Finarchy checks the server clock, waits for playback readiness and corrects drift. Audio, volume and subtitle choices stay local.
 - Leave without stopping playback for everyone else. Each device uses its own Jellyfin watch progress. This first version follows one title at a time; rejoin if the group changes titles.
 

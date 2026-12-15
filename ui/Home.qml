@@ -91,13 +91,6 @@ Item {
             bordered: true
             onClicked: root.shortcutsRequested()
           }
-          Button {
-            objectName: "finarchyDownloads"
-            visible: !!root.service.downloads && !root.service.temporaryConnectionId
-            text: qsTr("Downloads")
-            bordered: true
-            onClicked: root.service.downloads.show()
-          }
         }
         Row {
           id: social
@@ -112,11 +105,11 @@ Item {
             onClicked: root.requestsRequested()
           }
           Button {
-            objectName: "finarchyJoinGroup"
-            text: qsTr("Watch Together")
+            objectName: "finarchyDownloads"
+            visible: !!root.service.downloads && !root.service.temporaryConnectionId
+            text: qsTr("Downloads")
             bordered: true
-            enabled: !!root.service.together && root.service.together.allowed
-            onClicked: root.service.together.show(null)
+            onClicked: root.service.downloads.show()
           }
         }
       }

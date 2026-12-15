@@ -300,13 +300,15 @@ Item {
         objectName: "finarchyHeader"
         visible: !root.playbackFullscreen || !root.service || (!root.service.playing && !root.service.nextUpOpen && !root.service.transitioningNext)
         readonly property bool compactSearch: width < Style.space(1000)
+        readonly property bool splitActions: root.configured && width < Style.space(560)
+        readonly property bool showBrand: width >= Style.space(560) && bellButton.x >= Style.space(276)
         height: visible ? Style.space(root.configured && compactSearch ? 120 : 72) : 0
         Item{id:headerRow;anchors{left:parent.left;right:parent.right;top:parent.top} height:Style.space(72)}
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.alpha(Commons.Color.foreground,0.08) }
 
         FinarchyLogo {
           objectName: "finarchyHeaderFallbackLogo"
-          visible: header.width >= Style.space(560) && !wordmark.visible
+          visible: header.showBrand && !wordmark.visible
           x: Style.space(24); y: (headerRow.height-height)/2
           width: Style.space(32); height: width
         }
@@ -339,14 +341,14 @@ Item {
           sourceSize.width: 480; sourceSize.height: 120
           fillMode: Image.PreserveAspectFit
           asynchronous: true
-          visible: header.width >= Style.space(560) && (status === Image.Ready || (status === Image.Loading && hasReadyImage))
+          visible: header.showBrand && (status === Image.Ready || (status === Image.Loading && hasReadyImage))
         }
         TextField {
           id:mediaSearch;objectName:"finarchyMediaSearch"
           visible:root.configured
           readonly property real leftEdge:homeButton.x+homeButton.width+Style.space(16)
           readonly property real rightEdge:bellButton.x-Style.space(16)
-          width:header.compactSearch?header.width-Style.space(32):Math.max(0,Math.min(Style.space(480),rightEdge-leftEdge))
+          width:header.splitActions ? rightEdge-Style.space(16) : header.compactSearch?header.width-Style.space(32):Math.max(0,Math.min(Style.space(480),rightEdge-leftEdge))
           x:header.compactSearch?Style.space(16):Math.max(leftEdge,Math.min((header.width-width)/2,rightEdge-width))
           y:header.compactSearch?Style.space(76):(headerRow.height-height)/2
           height:Style.space(36);rightPadding:Style.space(40)
@@ -366,9 +368,9 @@ Item {
           id: homeButton
           objectName: "finarchyHomeButton"
           anchors.left: parent.left
-          anchors.leftMargin: wordmark.visible ? Style.space(24) : header.width >= Style.space(560) ? Style.space(64) : root.settingsOpen && root.compactSettings ? Style.space(56) : Style.space(12)
+          anchors.leftMargin: wordmark.visible ? Style.space(24) : header.showBrand ? Style.space(64) : root.settingsOpen && root.compactSettings ? Style.space(56) : Style.space(12)
           anchors.verticalCenter: headerRow.verticalCenter
-          text: header.width >= Style.space(560) ? (wordmark.status === Image.Ready ? root.serverName : "Finarchy") : "⌂"
+          text: header.showBrand ? (wordmark.status === Image.Ready ? root.serverName : "Finarchy") : "⌂"
           implicitWidth: wordmark.visible ? Style.space(160) : Math.min(Style.space(200), brandLabel.implicitWidth + Style.space(28))
           contentItem: DetailText {
             id: brandLabel
@@ -417,7 +419,7 @@ Item {
         Button {
           id: profileButton
           objectName: "finarchyProfileButton"
-          anchors.right: closeButton.left
+          anchors.right: togetherButton.left
           anchors.rightMargin: Style.space(8)
           anchors.verticalCenter: headerRow.verticalCenter
           width:visible?implicitWidth:0
@@ -429,11 +431,25 @@ Item {
         }
 
         Button {
+          id: togetherButton
+          objectName: "finarchyJoinGroup"
+          anchors.right: closeButton.left
+          anchors.rightMargin: visible ? Style.space(8) : 0
+          anchors.verticalCenter: headerRow.verticalCenter
+          width: visible ? implicitWidth : 0
+          visible: root.configured
+          enabled: root.ready && !root.settingsOpen && !root.service.actionMode && !!root.service.together && root.service.together.allowed
+          text: qsTr("Watch Together")
+          bordered: true
+          onClicked: root.service.together.show(null)
+        }
+
+        Button {
           id: serverButton
           objectName: "finarchyServerButton"
-          anchors.right: profileButton.left
-          anchors.rightMargin: Style.space(8)
-          anchors.verticalCenter: headerRow.verticalCenter
+          anchors.right: header.splitActions ? parent.right : profileButton.left
+          anchors.rightMargin: Style.space(header.splitActions ? 12 : 8)
+          anchors.verticalCenter: header.splitActions ? mediaSearch.verticalCenter : headerRow.verticalCenter
           visible: root.ready
           enabled: root.ready && (root.configured || !root.service.loading) && !root.adminEditing && !root.service.profileOpen && (!root.service.serverBusy || root.service.serverSwitching)
           text: root.service && root.service.serverSwitching ? qsTr("Cancel") : qsTr("Server ▾")
@@ -447,7 +463,7 @@ Item {
 
         Button {
           id:bellButton;objectName:"finarchyNotificationsButton"
-          anchors{right:serverButton.left;rightMargin:Style.space(8);verticalCenter:headerRow.verticalCenter}
+          anchors{right:serverButton.left;rightMargin:Style.space(8);verticalCenter:serverButton.verticalCenter}
           visible:root.configured;width:visible?Style.space(42):0
           text:qsTr("Notifications");tooltipText:qsTr("New media notifications");bordered:true;focusable:true
           enabled:root.ready&&!root.service.serverBusy&&!root.adminSaving&&!root.service.profileSaving
@@ -469,12 +485,13 @@ Item {
         }
         Notifications{
           id:notifications;service:root.service;parent:content
-          x:Math.max(Style.space(12),Math.min(bellButton.x,content.width-width-Style.space(12)));y:headerRow.height
+          x:Math.max(Style.space(12),Math.min(bellButton.x,content.width-width-Style.space(12)));y:header.splitActions ? header.height : headerRow.height
           onItemSelected:item=>root.navigateMedia(function(){root.service.inboxRequest("read",item.id);root.service.inspect({id:item.id})})
         }
 
         Button {
           id: closeButton
+          objectName: "finarchyCloseButton"
           anchors.right: parent.right
           anchors.rightMargin: Style.space(12)
           anchors.verticalCenter: headerRow.verticalCenter

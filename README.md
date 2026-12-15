@@ -36,7 +36,7 @@ Copies are private to the local OS user and grouped by server and account under 
 
 
 1. Open a movie or episode, choose **Watch Together**, name your group and select **Start group**. Playback starts from the beginning. Pause if you want to wait for friends.
-2. On another device signed in to the same Jellyfin server, choose **Home → Watch Together** and **Join**. Participants need access to the title and SyncPlay permissions. Reverse proxies must support Jellyfin’s `/socket` WebSocket.
+2. On another device signed in to the same Jellyfin server, choose **Watch Together** between **Profile** and **Close** in the header, then **Join**. Participants need access to the title and SyncPlay permissions. Reverse proxies must support Jellyfin’s `/socket` WebSocket.
 3. Use the built-in player to pause, play or seek for everyone. Audio tracks, volume and subtitles are personal. **Leave group** ends only your participation and saves your position.
 
 This version uses Direct Play for a single movie or episode. Group playback disables automatic Next Up, quality changes and local reconnect. If the connection drops or the group changes titles, rejoin from Home. The optional mpv player runs separately from SyncPlay.

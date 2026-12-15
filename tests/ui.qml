@@ -1084,6 +1084,10 @@ ShellRoot {
     harness.verify(Qt.colorEqual(search.color,Commons.Color.foreground)&&Qt.colorEqual(search.accent,Commons.Color.accent),"search text and accent follow the live Omarchy theme")
     harness.verify(Qt.colorEqual(search.background.color,Commons.Style.controlFill(search.activeFocus,search.hovered||search.hasCursor,Commons.Color.foreground,Commons.Color.accent)),"search background uses the shared theme-aware input fill, not the Qt platform palette")
     harness.verify(harness.find(header,x=>x.objectName==="finarchyNotificationsButton").visible,"header offers the in-app notifications bell")
+    var groupButton=harness.find(header,x=>x.objectName==="finarchyJoinGroup")
+    var profileButton=harness.find(header,x=>x.objectName==="finarchyProfileButton")
+    var closeButton=harness.find(header,x=>x.objectName==="finarchyCloseButton")
+    harness.verify(groupButton.visible && groupButton.bordered && profileButton.x+profileButton.width<groupButton.x && groupButton.x+groupButton.width<closeButton.x && groupButton.y===profileButton.y,"Watch Together sits between Profile and Close in the header")
     harness.verify(!header.children.some(x=>x.text==="Sign out"),"main header no longer has a sign-out button")
     fake.serverBusy=true;fake.serverSwitching=true
     var button=harness.find(header,x=>x.objectName==="finarchyServerButton")
@@ -1171,8 +1175,8 @@ ShellRoot {
        fake.clientSettings=originalSettings
        var help=harness.find(page,x=>x.objectName==="finarchyShortcutHelpButton")
        harness.verify(help.text==="?" && help.tooltipText==="Shortcuts" && help.width===help.height && help.radius===help.width/2,"Home has a circular shortcut button with a Shortcuts tooltip")
-       var social=harness.find(page,x=>x.objectName==="finarchyJoinGroup").parent
-       harness.verify(Math.abs(social.x+social.width-social.parent.width)<1 && social.x>help.parent.width,"Home groups Requests and Watch Together against the right edge")
+       var social=harness.find(page,x=>x.objectName==="finarchyRequestsButton").parent
+       harness.verify(harness.find(page,x=>x.objectName==="finarchyDownloads").parent===social && Math.abs(social.x+social.width-social.parent.width)<1 && social.x>help.parent.width,"Home groups Requests and Downloads against the right edge")
        help.clicked()
        var shortcutHelp=app.data[0].contentItem.children[0].data.find(x=>x.objectName==="finarchyShortcutHelp")
        harness.verify(shortcutHelp&&shortcutHelp.visible,"Home opens the in-window keyboard shortcut sheet")
@@ -1755,7 +1759,11 @@ ShellRoot {
       }else if(step===35){
         var home=harness.find(app.data[0].contentItem,x=>x.objectName==="finarchyHomeButton")
         var server=harness.find(app.data[0].contentItem,x=>x.objectName==="finarchyServerButton")
-        harness.verify(home.visible&&home.text==="⌂"&&home.x+home.width<=server.x,"compact windows keep an accessible Home button without overlapping other controls: "+home.x+" + "+home.width+" <= "+server.x+"; header width="+server.parent.width)
+        var profile=harness.find(server.parent,x=>x.objectName==="finarchyProfileButton")
+        var bell=harness.find(server.parent,x=>x.objectName==="finarchyNotificationsButton")
+        var field=harness.find(server.parent,x=>x.objectName==="finarchyMediaSearch")
+        harness.verify(home.visible && home.text==="⌂" && home.x+home.width<=profile.x,"compact Home and Profile controls do not overlap")
+        harness.verify(field.width>0 && field.x+field.width<=bell.x && bell.x+bell.width<=server.x && server.y>=profile.y+profile.height,"compact search, notifications and Server fit on a separate row")
         fake.openDashboard()
       }else if(step===36){
         harness.find(app.data[0].contentItem,x=>x.objectName==="settingsAdmin_plugins").clicked()
