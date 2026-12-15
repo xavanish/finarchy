@@ -59,7 +59,7 @@ In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.
 omarchy plugin add https://github.com/xavanish/finarchy.git --enable
 ```
 
-This staging source candidate requires `make install` with Rust installed. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
+The [Jellyfin helper](prebuilt/README.md) is bundled for Linux x86‑64, including SyncPlay and Offline Mode. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
 
 For the optional embedded player, run `make advanced` in the staging plugin directory with `mpv`, `qt6-base`, `qt6-declarative`, `pkgconf`, `gcc` and `make` installed. It requires Qt Quick's OpenGL renderer. Rebuild the module after incompatible Qt or libmpv upgrades. The normal player doesn't load it.
 
