@@ -2,7 +2,7 @@
 
 **A native Jellyfin client for the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your active Omarchy theme.
 
-**v0.2.9 · Work in progress** · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+**v0.3.0 · Work in progress** · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
 ![Finarchy Home with Continue watching, libraries, and Next Up in a fictional demo library](docs/screenshots/home.png)
 
@@ -59,7 +59,7 @@ In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.
 omarchy plugin add https://github.com/xavanish/finarchy.git --enable
 ```
 
-The [Jellyfin helper](prebuilt/README.md) is bundled for Linux x86‑64, including SyncPlay and Offline Mode. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
+This source build requires a locally compiled helper. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
 
 For the optional embedded player, run `make advanced` in the staging plugin directory with `mpv`, `qt6-base`, `qt6-declarative`, `pkgconf`, `gcc` and `make` installed. It requires Qt Quick's OpenGL renderer. Rebuild the module after incompatible Qt or libmpv upgrades. The normal player doesn't load it.
 

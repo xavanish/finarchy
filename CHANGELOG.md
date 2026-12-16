@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — Cinematic Home, shared playback and offline viewing
+
+Released 16 December 2026. **Play** and **Resume** still use Qt Multimedia. The optional embedded mpv player requires a local build; see the [installation instructions](README.md#install).
+
+### Subtitle preferences
+
+- Set a language order under **Settings → Subtitles** and optionally prefer external tracks within each language. Manual choices, including Off, take precedence. Preferences are local to the account and server.
 
 ### Cinematic Home — Spotlight
 
