@@ -1,5 +1,7 @@
 # Finarchy user guide
 
+**New in 0.3.0:** [Offline mode](../README.md#offline-mode) · [Watch Together](../README.md#watch-together) · [Seerr](../README.md#connecting-seerr-optional) · [Advanced player](../README.md#optional-embedded-mpv-player)
+
 ### Personalized Home
 
 **Spotlight** features up to six recently added movies and series with
@@ -194,8 +196,8 @@ progress and the exact final stop position are reported asynchronously. Resume r
 fresh server progress instead of trusting a cached poster. An immediate Resume waits
 for the previous stop to finish saving. Failed saves are surfaced with local recovery
 controls; checkpoints recovered after a crash require explicit Retry or Discard so
-newer progress from another device is not silently overwritten. From staging0.2.6-stage.3,
-unsynced/recovered progress appears in a centered, opaque, theme-accented
+newer progress from another device is not silently overwritten. Unsynced or
+recovered progress appears in a centered, opaque, theme-accented
 card; long messages scroll within the window. Retry/Discard retain their explicit
 confirmations and are disabled during playback. Ordinary successful-save work uses
 the quieter bottom status instead. Fullscreen warnings still follow HUD visibility.
