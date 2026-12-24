@@ -22,6 +22,67 @@ fn query(state: &State, query: &str) -> Result<Value, String> {
         state,
     )
 }
+// Only expose an unambiguous TMDB number to the results grid. Movie and TV
+// numbers occupy different namespaces, so always compare with the media type.
+fn tmdb_id(item: &Value) -> Option<i32> {
+    let mut ids = item["ProviderIds"]
+        .as_object()?
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("tmdb"));
+    let raw = ids.next()?.1.as_str()?;
+    let id = raw.parse::<i32>().ok()?;
+    (id > 0 && raw == id.to_string() && ids.next().is_none()).then_some(id)
+}
+
+/// Seerr's availability is server-wide. Confirm a unique, visible Jellyfin
+/// item with the same provider identity before handing off to normal playback.
+pub fn seerr_match(state: &State, params: &Value) -> Result<Value, String> {
+    let kind = match params["kind"].as_str() {
+        Some("movie") => "Movie",
+        Some("tv") => "Series",
+        _ => return Err("Invalid Seerr media type.".into()),
+    };
+    let tmdb = params["mid"]
+        .as_u64()
+        .filter(|id| (1..=i32::MAX as u64).contains(id))
+        .ok_or("Invalid TMDB number.")? as i32;
+    let title = string_of(params, "title");
+    if title.trim().is_empty() || title.chars().count() > 180 || title.chars().any(char::is_control)
+    {
+        return Err("Invalid Seerr title.".into());
+    }
+    let hint = string_of(params, "jellyfinId");
+    let mut filters = Vec::new();
+    if crate::media::valid_id(&hint) {
+        filters.push(format!("Ids={hint}"));
+    }
+    filters.push(format!("SearchTerm={}", crate::actions::encode(&title)));
+    signed(state)?;
+    for filter in filters {
+        let data = query(state, &format!(
+            "Recursive=true&IncludeItemTypes={kind}&Fields=ProviderIds&Limit=60&EnableTotalRecordCount=true&{filter}"
+        ))?;
+        let items = data["Items"]
+            .as_array()
+            .ok_or("Invalid Jellyfin response.")?;
+        if items.len() > 60 || data["TotalRecordCount"].as_u64().unwrap_or(0) > items.len() as u64 {
+            return Err("Too many results. Choose a title in Jellyfin search.".into());
+        }
+        let mut matches = items.iter().filter(|item| {
+            item["Type"] == kind
+                && crate::media::valid_id(&string_of(item, "Id"))
+                && tmdb_id(item) == Some(tmdb)
+        });
+        if let Some(item) = matches.next() {
+            if matches.next().is_some() {
+                return Err("Multiple editions found. Choose one in Jellyfin search.".into());
+            }
+            return Ok(crate::present_item(state, item));
+        }
+    }
+    Err("No matching title is visible in your Jellyfin library yet.".into())
+}
+
 pub fn search(state: &State, params: &Value) -> Result<Value, String> {
     signed(state)?;
     let term = string_of(params, "query");
@@ -32,7 +93,7 @@ pub fn search(state: &State, params: &Value) -> Result<Value, String> {
     if term.is_empty() {
         return Ok(json!({"items":[],"total":0}));
     }
-    let options = options(params, 60)?;
+    let options = options(params, 60, true)?;
     if params["type"] == "episodes" {
         return Err("Search supports movie and TV show titles only.".into());
     }
@@ -62,7 +123,13 @@ pub fn search(state: &State, params: &Value) -> Result<Value, String> {
             crate::media::valid_id(&string_of(v, "Id"))
                 && matches!(v["Type"].as_str(), Some("Movie" | "Series"))
         })
-        .map(|v| crate::present_item(state, v))
+        .map(|v| {
+            let mut item = crate::present_item(state, v);
+            if let Some(id) = tmdb_id(v) {
+                item["tmdbId"] = json!(id);
+            }
+            item
+        })
         .collect();
     Ok(
         json!({"items":items,"total":data["TotalRecordCount"].as_u64().unwrap_or(items.len() as u64),"query":term,"nextStart":params["start"].as_u64().unwrap_or(0)+list.len() as u64}),
@@ -70,7 +137,7 @@ pub fn search(state: &State, params: &Value) -> Result<Value, String> {
 }
 
 // The only accepted sort/filter values are these local enums, never raw URL fragments.
-fn options(params: &Value, page_size: u64) -> Result<String, String> {
+fn options(params: &Value, page_size: u64, search: bool) -> Result<String, String> {
     for key in ["sort", "filter", "type"] {
         if params.get(key).is_some_and(|value| !value.is_string()) {
             return Err("Invalid browse option type.".into());
@@ -110,7 +177,8 @@ fn options(params: &Value, page_size: u64) -> Result<String, String> {
         "episodes" => "Episode",
         _ => return Err("Invalid media type filter.".into()),
     };
-    Ok(format!("StartIndex={start}&Limit={page_size}&SortBy={sort}&SortOrder={}&IncludeItemTypes={kind}{filter}&Fields=ProductionYear,RunTimeTicks,SeriesName,ParentIndexNumber,IndexNumber,PrimaryImageAspectRatio,SeriesPrimaryImageTag&EnableTotalRecordCount=true",if order {"Descending"} else {"Ascending"}))
+    let extra = if search { ",ProviderIds" } else { "" };
+    Ok(format!("StartIndex={start}&Limit={page_size}&SortBy={sort}&SortOrder={}&IncludeItemTypes={kind}{filter}&Fields=ProductionYear,RunTimeTicks,SeriesName,ParentIndexNumber,IndexNumber,PrimaryImageAspectRatio,SeriesPrimaryImageTag{extra}&EnableTotalRecordCount=true",if order {"Descending"} else {"Ascending"}))
 }
 pub fn library(state: &State, params: &Value) -> Result<Value, String> {
     library_page(state, params, 60)
@@ -125,7 +193,7 @@ fn library_page(state: &State, params: &Value, page_size: u64) -> Result<Value, 
     if !crate::media::valid_id(&parent) {
         return Err("Invalid library ID.".into());
     }
-    let mut query_options = options(params, page_size)?;
+    let mut query_options = options(params, page_size, false)?;
     // Ordinary folder browsing preserves folder hierarchy. Filtering is recursive
     // and media-only, so watched/type filters can find titles inside collections.
     let filtered = params["filter"].as_str().unwrap_or("all") != "all"

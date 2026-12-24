@@ -129,6 +129,19 @@ class ProtocolTest(unittest.TestCase):
                         self.send_response(200);self.send_header("Content-Type","image/png");self.end_headers();self.wfile.write(fixture.logo_bytes)
                     return
                 assert self.headers["Authorization"] == 'MediaBrowser Token="test-token"'
+                if self.path.startswith(("/Items/abc/Images/Logo?", "/Items/abc/Images/Thumb?")) and hasattr(fixture, "spotlight"):
+                    if getattr(fixture, "redirect_art", False):
+                        self.send_response(302)
+                        self.send_header("Location", "/must-not-follow-spotlight")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    image = fixture.logo_bytes if "/Logo?" in self.path else fixture.thumb
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(image)))
+                    self.end_headers()
+                    self.wfile.write(image)
+                    return
                 if self.path.startswith("/Items/abc/Images/Backdrop/") and hasattr(fixture, "spotlight"):
                     image = fixture.spotlight[int(urlsplit(self.path).path.split("/")[-1])]
                     self.send_response(200)
@@ -516,12 +529,14 @@ class ProtocolTest(unittest.TestCase):
         play = self.offline("play")
         self.assertTrue(play["url"].startswith("file:///"))
         self.assertEqual(play["positionMs"], 20000)
+        self.assertIn("result", self.call("rememberVolume", {"playSessionId":play["playSessionId"],"volume":28}))
         self.assertIn("Γεια", self.call("subtitle", {"itemId":"abc","index":2})["result"]["cues"][0]["text"])
         self.assertIn("result", self.call("playback", self.sample(play["playSessionId"], 45678, action="progress")))
         self.crash_backend()
         self.start_backend()
         play = self.offline("play")
         self.assertEqual(play["positionMs"], 45678)
+        self.assertEqual(play["startVolume"], 28)
         self.assertIn("result", self.call("stop", self.sample(play["playSessionId"], 48000)))
         self.assertEqual(before, self.requests)
         self.assertFalse(self.writes)
@@ -1135,6 +1150,81 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn("result",self.call("libraries",args))
         self.assertEqual(self.writes[-1][1],f"/Items/{self.library_id}/Images/Primary")
 
+    def test_volume_is_per_title_and_survives_restart(self):
+        self.item_overrides={"def":dict(self.movie, Id="def", Type="Episode")}
+        def play(item, **extra):
+            return self.call("play", {"itemId":item, **extra})["result"]
+        def save(session, level):
+            return self.call("rememberVolume", {"playSessionId":session, "volume":level})
+        movie = play("abc")
+        self.assertIsNone(movie["startVolume"])
+        session = movie["playSessionId"]
+        for invalid in [-1, 101, "35"]:
+            self.assertIn("error", save(session, invalid))
+        self.assertIn("result", save(session, 17))
+        self.call("stop")
+        self.crash_backend()
+        self.start_backend()
+        episode = play("def")
+        self.assertIsNone(episode["startVolume"])
+        self.assertIn("error", save(session, 91))
+        self.assertIn("result", save(episode["playSessionId"], 0))
+        self.call("stop")
+        self.assertEqual(play("abc")["startVolume"], 17)
+        self.call("stop")
+        self.assertEqual(play("def", startVolume=17, inheritVolume=True)["startVolume"], 0)
+        self.call("stop")
+        self.assertEqual(play("abc", startVolume=42)["startVolume"], 42)
+        self.call("stop")
+        self.assertEqual(play("abc", fromStart=True)["startVolume"], 17)
+        self.call("stop")
+
+    def test_manual_subtitle_survives_home_restart_and_rescan(self):
+        source = self.movie["MediaSources"][0]
+        source["DefaultSubtitleStreamIndex"] = 3
+        greek = source["MediaStreams"][1]
+        greek["Language"] = "ell"
+        def resume(expected):
+            play = self.call("play", {"itemId":"abc"})["result"]
+            self.assertEqual(play["selectedSubtitle"], expected)
+            return play["playSessionId"]
+        session = resume(3)
+        params = {"itemId":"abc", "playSessionId":session, "index":2}
+        self.assertIn("result", self.call("rememberSubtitle", params))
+        self.call("stop")
+        self.crash_backend()
+        self.start_backend()
+        resume(2)
+        self.assertIn("error", self.call("rememberSubtitle", dict(params,index=-1)))
+        self.call("stop")
+        greek["Index"] = 8
+        source["MediaStreams"].append(dict(greek, Index=2, Language="eng", DisplayTitle="English"))
+        detail = self.call("details", {"itemId":"abc"})["result"]
+        self.assertEqual(detail["selectedSubtitle"], 8)
+        resume(8)
+        self.call("stop")
+        source["MediaStreams"].remove(greek)
+        resume(3)
+        self.call("stop")
+        self.assertIn("result", self.call("rememberSubtitle", {"itemId":"abc","index":-1}))
+        resume(-1)
+        self.call("stop")
+
+    def test_details_choice_beats_priority_only_for_selected_movie(self):
+        self.prepare_stored_preferences()
+        source = self.movie["MediaSources"][0]
+        source["MediaStreams"][1]["Language"] = "gre"
+        source["MediaStreams"][2]["Language"] = "eng"
+        self.native_settings_save({"autoSubtitles":True, "subtitleLanguages":"eng, ell"})
+        detail = self.call("details", {"itemId":"abc"})["result"]
+        self.assertEqual(detail["selectedSubtitle"], 3)
+        self.assertIn("result", self.call("rememberSubtitle", {
+            "itemId":"abc", "index":2, "track":detail["subtitles"][0]}))
+        self.item_overrides={"def":dict(self.movie, Id="def")}
+        self.assertEqual(self.call("details", {"itemId":"def"})["result"]["selectedSubtitle"], 3)
+        self.assertEqual(self.call("play", {"itemId":"abc"})["result"]["selectedSubtitle"], 2)
+        self.call("stop")
+
     def test_remembered_subtitle_is_restored_in_details_and_home_play(self):
         self.movie["MediaSources"][0]["DefaultSubtitleStreamIndex"]=2
         detail=self.call("details",{"itemId":"abc"})["result"]
@@ -1152,27 +1242,53 @@ class ProtocolTest(unittest.TestCase):
         def read():
             return self.call("details", {"itemId":"abc", "spotlight":True})["result"]
         result = read()
-        self.assertIn("/Backdrop/1?", result["backdrop"])
-        self.assertIn("/Logo?", result["logo"])
+        self.assertEqual(result["backdrop"], "data:image/jpeg;base64," + base64.b64encode(image).decode())
+        self.assertEqual(result["logo"], "data:image/png;base64," + base64.b64encode(self.logo_bytes).decode())
+        self.assertNotIn("test-token", json.dumps(result))
         self.assertGreater(result["frame"]["left"], 0.6)
         self.assertNotIn("streams", result)
         self.assertNotIn("children", result)
-        previews = [url for url in self.requests if "/Backdrop/" in url]
+        previews = [url for url in self.requests if "/Backdrop/" in url and "maxWidth=384" in url]
         self.assertEqual(len(previews), 3)
         self.assertTrue(all("maxWidth=384" in url and "api_key" not in url for url in previews))
         cache = (Path(self.environment["XDG_DATA_HOME"]) / "finarchy/spotlight-v1.json").read_text()
         for secret in ("test-token", "stripes", "http:", "Movie"):
             self.assertNotIn(secret, cache)
-        self.spotlight[1] = b"invalid"
         self.assertEqual(read()["frame"], result["frame"])
         self.assertEqual(self.requests.count(previews[1]), 1)
+        self.spotlight[1] = b"invalid"
+        self.movie["ImageTags"]["Thumb"] = "thumbnail"
+        self.thumb = image
+        thumb = read()
+        self.assertNotIn("frame", thumb)
+        self.assertEqual(thumb["backdrop"], result["backdrop"])
+        self.thumb = b"x" * (2 * 1024 * 1024 + 1)
         self.movie["BackdropImageTags"][1] = "changed"
         self.movie["ImageTags"]["Logo"] = "bad&api_key=bad"
         fallback = read()
         self.assertNotIn("frame", fallback)
         self.assertIsNone(fallback["logo"])
+        self.assertIsNone(fallback["backdrop"])
+        self.assertTrue(all("api_key" not in url and "test-token" not in url for url in self.requests))
         self.assertEqual(fallback["overview"], self.movie["Overview"])
         self.assertFalse(self.writes)
+
+    def test_spotlight_rejects_redirects_and_malformed_logos(self):
+        self.spotlight = []
+        self.movie.update(BackdropImageTags=[], ImageTags={"Logo":"logo", "Thumb":"thumb"})
+        self.redirect_art = True
+        params = dict(itemId="abc", spotlight=True)
+        result = self.call("details", params)["result"]
+        self.assertIsNone(result["backdrop"])
+        self.assertIsNone(result["logo"])
+        self.assertNotIn("/must-not-follow-spotlight", self.requests)
+        self.redirect_art = False
+        self.logo_bytes = b"<svg></svg>"
+        self.thumb = b"not a jpeg"
+        result = self.call("details", params)["result"]
+        self.assertIsNone(result["backdrop"])
+        self.assertIsNone(result["logo"])
+        self.assertNotIn("test-token", json.dumps(result))
 
     def test_home_pages_follow_library_dates_and_raw_server_offsets(self):
         self.row_catalog = [
@@ -2355,11 +2471,15 @@ class ProtocolTest(unittest.TestCase):
 
     def test_native_settings_scope_isolates_accounts(self):
         self.prepare_stored_preferences();self.native_settings_save({"defaultVolume":42})
+        scope=self.call("status")["result"]["seerrScope"]
+        self.assertRegex(scope, r"^[0-9a-f]{64}$")
         self.crash_backend();path=Path(self.directory.name)/"config/finarchy/config.json"
         config=json.loads(path.read_text());config["userId"]="other";path.write_text(json.dumps(config));self.start_backend()
         self.assertEqual(self.call("status")["result"]["clientSettings"]["defaultVolume"],80)
+        self.assertNotEqual(self.call("status")["result"]["seerrScope"],scope)
         self.crash_backend();config["userId"]="abcdef";path.write_text(json.dumps(config));self.start_backend()
         self.assertEqual(self.call("status")["result"]["clientSettings"]["defaultVolume"],42)
+        self.assertEqual(self.call("status")["result"]["seerrScope"],scope)
         self.assertEqual(self.writes,[])
 
     def test_native_profile_details_and_permissions(self):

@@ -1,6 +1,8 @@
 # Finarchy user guide
 
-**New in 0.3.0:** [Offline mode](../README.md#offline-mode) · [Watch Together](../README.md#watch-together) · [Seerr](../README.md#connecting-seerr-optional) · [Advanced player](../README.md#optional-embedded-mpv-player)
+**New in 0.4.0:** [Seerr setup](../README.md#connecting-seerr-optional) · [Watchlist and calendar](../README.md#personalize-seerr) · [Download tracking](../README.md#track-seerr-requests) · [Desktop notifications](../README.md#desktop-notifications)
+
+[Offline mode](../README.md#offline-mode) · [Watch Together](../README.md#watch-together) · [Advanced player](../README.md#optional-embedded-mpv-player)
 
 ### Personalized Home
 
@@ -350,6 +352,12 @@ connection/server/account identity; server changes invalidate old UI replies.
 
 ## Search, pagination, sorting and filtering
 
+Search starts with Jellyfin. [Include Seerr](../README.md#search-jellyfin-and-seerr-together)
+shares submitted titles with Seerr until disabled, disconnected, or the window
+or account changes. Movie and series filters apply to both sources. Sorting
+and watch state apply to your library. Opening a Seerr result lets you review
+the title before making a request.
+
 The centred header field searches **movie and TV-show titles only** visible to the
 selected Jellyfin account. Episode/season names are excluded server-side before
 pagination and defensively filtered from responses. A same-named pilot episode is
@@ -533,10 +541,15 @@ normal users too; Dashboard remains administrator-only.
   remains excluded from Recently Added regardless of these switches.
 - **Playback:** starting volume (0–100%), Fit/Fill video framing, and device/account-local
   next-episode autoplay (on by default; saved opt-out is respected). Fill crops edges;
-  volume/framing apply to the next player session. During playback, click the speaker
+  the starting level applies when a movie or episode has no saved volume.
+  Setting a volume, including zero, saves it for that title. During playback, click the speaker
   icon to mute/unmute without changing the selected volume. Autoplay waits for the
   final save and a cancellable 15-second countdown.
-- **Subtitles:** language order, external or embedded preference, plain-text size (12–48), White/Yellow/Cyan/Green color, background,
+- **Subtitles:** choosing a track or Off in Details or a player overrides language
+  priority for that movie or episode. If the track disappears, Finarchy falls
+  back to your preferences. Volume and subtitle choices are local to the saved
+  account and device. Temporary connections do not save them. Settings include
+  language order, external or embedded preference, plain-text size (12–48), White/Yellow/Cyan/Green color, background,
   bold and top/bottom position, with a synthetic live draft preview. This is not
   image-subtitle, full ASS or burn-in support.
 - **Controls:** Left/Right seek distances (1–120 seconds each), video volume-wheel

@@ -86,6 +86,13 @@ ShellRoot {
           harness.verify(harness.player.hlsObservedPosition===-1&&harness.player.hlsNoProgressTicks===0,"playback-state reset forgets stale HLS progress observations")
           harness.verify(harness.media.audioTracks.length===1&&harness.player.selectedAudio===9&&harness.media.activeAudioTrack===0,"transcoded output's single native audio track maps to original sparse Jellyfin index 9")
           harness.verify(harness.media.seekable&&Math.abs(harness.player.sample().positionMs-4000)<400,"real HTTP HLS resumes at its absolute four-second position while paused")
+          var selector=harness.find(harness.player,"finarchySubtitleSelector")
+          harness.verify(!harness.calls.some(c=>c.method==="rememberSubtitle"),"automatic subtitle initialization does not overwrite preferences")
+          selector.activated(0)
+          selector.activated(1)
+          var choices=harness.calls.filter(c=>c.method==="rememberSubtitle")
+          harness.verify(choices.length===2 && choices[0].params.index===-1 && choices[1].params.index===4
+            && choices[1].params.playSessionId===fixture.playing.playSessionId,"player saves Off and external track on explicit activation")
            harness.verify(Math.abs(harness.player.durationMs-12000)<100,"HLS retains the complete zero-origin twelve-second timeline")
            var slider=harness.find(harness.player,"finarchyVolumeSlider")
            var mute=harness.find(harness.player,"finarchyMuteButton")
@@ -117,6 +124,9 @@ ShellRoot {
         }else if(harness.step===1){
           if(!harness.player || Math.abs(harness.player.sample().positionMs-7000)>400 || Date.now()-harness.since<400)return
            harness.firstSample=harness.player.sample()
+           var levels=harness.calls.filter(c=>c.method==="rememberVolume")
+           harness.verify(levels.length===1 && levels[0].params.volume===35 && levels[0].params.playSessionId===fixture.playing.playSessionId,
+             "slider saves only its final level and temporary mute does not replace it")
            harness.verify(!harness.find(harness.player,"finarchySkipSegment").visible&&harness.firstSample.paused,"skipping lands at the segment end without resuming paused playback")
           harness.verify(harness.player.captionText==="At seven seconds","seeking HLS uses the same absolute timeline as external captions")
           harness.verify(harness.firstSample.audioIndex===9&&harness.firstSample.subtitleIndex===4,"HLS progress samples retain original audio/subtitle indexes")

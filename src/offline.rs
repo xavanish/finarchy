@@ -338,7 +338,8 @@ fn download(
             .unwrap_or_default();
         let audio = media::audio_tracks(&streams);
         let mut tracks = media::subtitle_tracks(&streams);
-        let preferred = selected.unwrap_or_else(|| media::default_subtitle(state, source, &tracks));
+        let preferred =
+            selected.unwrap_or_else(|| media::default_subtitle(state, id, source, &tracks));
         let mut cached = false;
         if cancel.load(Ordering::Acquire) {
             return Err(CANCEL.into());
@@ -426,7 +427,7 @@ fn download(
             && !cached;
         tracks.retain(|t| t["external"] != true || (cached && t["index"] == preferred));
         let selected_subtitle = if missed {
-            media::default_subtitle(state, source, &tracks)
+            media::default_subtitle(state, id, source, &tracks)
         } else {
             preferred
         };
@@ -479,6 +480,8 @@ fn play(state: &mut State, path: &Path, from_start: bool) -> Result<Value, Strin
         return Err(BAD.into());
     }
     let url = url::Url::from_file_path(path.join("video")).map_err(|_| BAD)?;
+    let selected = crate::subtitle_choice::recalled(state, &info.id, &info.subtitles)
+        .unwrap_or(info.selected_subtitle);
     let session = playback::session_id()?;
     let position = if from_start || info.position_ms >= info.duration_ms && info.duration_ms > 0 {
         0
@@ -498,8 +501,9 @@ fn play(state: &mut State, path: &Path, from_start: bool) -> Result<Value, Strin
     Ok(
         json!({"playing":true,"offline":true,"itemId":info.id,"type":info.kind,"title":info.title,
         "url":url.as_str(),"positionMs":position,"durationMs":info.duration_ms,"playSessionId":session,
+        "startVolume":crate::client_settings::volume(state, &info.id),
         "reportProgress":true,"playMethod":"Offline","quality":"direct","audioTracks":info.audio_tracks,
-        "defaultAudioIndex":info.default_audio,"subtitles":info.subtitles,"selectedSubtitle":info.selected_subtitle}),
+        "defaultAudioIndex":info.default_audio,"subtitles":info.subtitles,"selectedSubtitle":selected}),
     )
 }
 

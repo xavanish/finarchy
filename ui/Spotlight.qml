@@ -34,6 +34,7 @@ FocusScope {
 
   function reset() {
     ++revision
+    front = null
     current = 0
     summaries = {}
     if (available) fetch.restart()
@@ -41,31 +42,21 @@ FocusScope {
   onPicksChanged: reset()
   onGenerationChanged: reset()
   onAvailableChanged: {
-    if (available) {
-      fetch.restart()
-      if (!front || front.subject !== pick) fallback.restart()
-    } else {
-      fetch.stop()
-      fallback.stop()
-    }
+    if (available) fetch.restart()
+    else fetch.stop()
   }
   onPickChanged: {
     if (available) fetch.restart()
     if (pick) {
-      // Give the small preview request a head start. Don't download and
-      // briefly display the default image when another backdrop wins.
-      fallback.stop()
       var cached = summaries[pick.title.id]
       if (cached) showScene(pick, cached)
-      else if (available) fallback.restart()
+      else front = null
       copyFade.restart()
     }
   }
-  Timer {
-    id: fallback
-    interval: 450
-    onTriggered: if (hero.available && (!hero.front || hero.front.subject !== hero.pick))
-      hero.showScene(hero.pick, null)
+  // Never send a network URL (even from an older helper) to Qt's image loader.
+  function inlineArt(value, kind) {
+    return typeof value === "string" && value.startsWith("data:image/"+kind+";base64,") ? value : ""
   }
   function showScene(next, summary) {
     var incoming = front === first ? second : first
@@ -99,7 +90,6 @@ FocusScope {
         return
       }
       var id = hero.title.id, request = hero.revision
-      if (!fallback.running) fallback.start()
       hero.summaries[id] = {}
       hero.service.call("details", {itemId:id, spotlight:true}, function(result, error) {
         if (!hero || request !== hero.revision) return
@@ -110,7 +100,7 @@ FocusScope {
         var link = Array.isArray(result.trailers) && result.trailers.find(t =>
           t && typeof t.Url === "string" && /^https?:\/\/[^\s]+$/i.test(t.Url))
         var summary = {
-          logo: result.logo || "", backdrop: result.backdrop || "", frame: result.frame,
+          logo: hero.inlineArt(result.logo,"png"), backdrop: hero.inlineArt(result.backdrop,"jpeg"), frame: result.frame,
           overview: String(result.overview || "").slice(0, 700).replace(/\s+/g," "),
           rating: result.officialRating, year: result.year,
           minutes: result.type === "Movie" ? Math.round((result.runtimeTicks || 0) / 600000000) : 0,
@@ -118,7 +108,6 @@ FocusScope {
         }
         hero.summaries = Object.assign({}, hero.summaries, {[id]:summary})
         if (hero.available && hero.title.id === id) {
-          fallback.stop()
           hero.showScene(hero.pick, summary)
         }
       })
@@ -135,15 +124,12 @@ FocusScope {
     readonly property alias picture: artwork
     property var subject: null
     property var frame: null
-    property var images: []
-    property int candidate: 0
     property real travel: 0
     function load(next, summary) {
       subject = next
-      candidate = 0
-      frame = summary && summary.backdrop ? summary.frame : null
-      images = frame ? [summary.backdrop].concat(next.art) : next.art
-      source = images[0]
+      frame = summary.backdrop ? summary.frame || null : null
+      source = summary.backdrop || ""
+      if (!summary.backdrop) hero.front = null
       if (status === Image.Ready) reveal()
     }
     function reveal() {
@@ -160,8 +146,7 @@ FocusScope {
       if (status === Image.Ready) reveal()
       if (status === Image.Error && subject === hero.pick) {
         frame = null
-        if (++candidate < images.length) source = images[candidate]
-        else hero.front = null
+        hero.front = null
       }
     }
     // The preview reports normalized subject bounds. Recompute the crop on

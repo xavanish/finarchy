@@ -71,8 +71,7 @@ Rectangle {
   property real rememberedVolume: configuredVolume()
   onSessionChanged: {
     if(!session)return
-    if(typeof session.startVolume==="number")
-      rememberedVolume=Math.max(0,Math.min(1,session.startVolume/100))
+    rememberedVolume=configuredVolume()
     userMuted=session.startMuted===true
     volumeSlider.value=userMuted?0:rememberedVolume
   }
@@ -165,6 +164,7 @@ Rectangle {
   }
   function volumeChangedByUser() {
     root.revealControls()
+    if (root.session) root.service.chooseVolume(root.session.playSessionId, volumeSlider.value * 100)
     if(volumeSlider.value > 0) {
       root.rememberedVolume = volumeSlider.value
       root.userMuted = false
@@ -864,7 +864,11 @@ Rectangle {
         tracks: root.session ? root.session.subtitles || [] : []
         selectedTrack: root.selectedSubtitle
         enabled: !root.reconnecting
-        onChosen: trackIndex => { root.selectSubtitle(trackIndex); root.forceActiveFocus() }
+        onChosen: trackIndex => {
+          root.service.chooseSubtitle(trackIndex)
+          root.selectSubtitle(trackIndex)
+          root.forceActiveFocus()
+        }
       }
     }
     DetailText {

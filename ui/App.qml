@@ -168,7 +168,11 @@ Item {
   }
   function startSearch(query) {
     query=String(query || "").trim()
-    if(query)navigateMedia(function(){root.service.searchMedia(query);mediaSearch.clear()})
+    if(query)navigateMedia(function(){
+      requests.mainSearch.clearResults()
+      root.service.searchMedia(query)
+      mediaSearch.clear()
+    })
   }
   function selectServer(id) {
     if(!configured){if(ready && !service.serverBusy)service.selectConnection(id);return}
@@ -202,8 +206,10 @@ Item {
   }
 
   function finishClose(backendEnded) {
+    if (backendEnded) requests.disconnectSession()
     downloadsDialog.close()
     togetherDialog.close()
+    requests.mainSearch.reset()
     requests.close()
     pendingAccountNavigation = null
     playbackNavigation.close()
@@ -352,7 +358,7 @@ Item {
           x:header.compactSearch?Style.space(16):Math.max(leftEdge,Math.min((header.width-width)/2,rightEdge-width))
           y:header.compactSearch?Style.space(76):(headerRow.height-height)/2
           height:Style.space(36);rightPadding:Style.space(40)
-          placeholderText:qsTr("Search movie and TV-show titles…")
+          placeholderText:requests.mainSearch.included ? qsTr("Search Jellyfin + Seerr…") : qsTr("Search movie and TV-show titles…")
           maximumLength:200;selectByMouse:true
           enabled:root.ready && !root.service.serverBusy && !root.adminSaving && !root.service.profileSaving
           onAccepted:root.startSearch(text)
@@ -465,7 +471,7 @@ Item {
           id:bellButton;objectName:"finarchyNotificationsButton"
           anchors{right:serverButton.left;rightMargin:Style.space(8);verticalCenter:serverButton.verticalCenter}
           visible:root.configured;width:visible?Style.space(42):0
-          text:qsTr("Notifications");tooltipText:qsTr("New media notifications");bordered:true;focusable:true
+          text:qsTr("Notifications");tooltipText:qsTr("New media and Seerr requests");bordered:true;focusable:true
           enabled:root.ready&&!root.service.serverBusy&&!root.adminSaving&&!root.service.profileSaving
           contentItem:Item{
             implicitWidth:Style.space(24);implicitHeight:Style.space(24)
@@ -477,16 +483,24 @@ Item {
             }
             Rectangle{
               x:parent.width-Style.space(7);y:-Style.space(6);width:Style.space(17);height:width;radius:width/2;color:"#e50914"
-              visible:root.service&&root.service.inboxUnread>0
-              DetailText{anchors.centerIn:parent;text:root.service&&root.service.inboxUnread>99?"99+":String(root.service?root.service.inboxUnread || 0:0);color:"white";font.pixelSize:Style.space(10);font.bold:true}
+              visible:notifications.unreadCount>0
+              DetailText{anchors.centerIn:parent;text:notifications.unreadCount>99?"99+":String(notifications.unreadCount);color:"white";font.pixelSize:Style.space(10);font.bold:true}
             }
           }
           onClicked:notifications.open()
         }
         Notifications{
-          id:notifications;service:root.service;parent:content
+          id:notifications;service:root.service;parent:content;requests:requests
           x:Math.max(Style.space(12),Math.min(bellButton.x,content.width-width-Style.space(12)));y:header.splitActions ? header.height : headerRow.height
-          onItemSelected:item=>root.navigateMedia(function(){root.service.inboxRequest("read",item.id);root.service.inspect({id:item.id})})
+          onItemSelected:item=>{
+            if (item.seerr) {
+              var owner=requests.account
+              root.navigateMedia(function(){
+                if (requests.account===owner && requests.tracking.unread.some(entry=>entry.rid===item.rid))
+                  requests.showUpdate(item)
+              })
+            } else root.navigateMedia(function(){root.service.inboxRequest("read",item.id);root.service.inspect({id:item.id})})
+          }
         }
 
         Button {
@@ -632,6 +646,19 @@ Item {
         id: requests
         parent: Controls.Overlay.overlay
         service: root.service
+        Connections {
+          target: requests.tracking.desktop
+          function onActivated(entry) {
+            if (!root.ready || !root.configured || requests.busy || requests.review
+                || root.settingsOpen || root.service.actionMode || root.service.playing
+                || root.service.serverBusy || root.service.backendActionPending
+                || downloadsDialog.visible || togetherDialog.visible || root.pendingAccountNavigation) return
+            if (!root.opened) root.open("{}")
+            notifications.close()
+            requests.optionsOpen = false
+            requests.showUpdate(entry)
+          }
+        }
       }
       TogetherDialog {
         id: togetherDialog
@@ -930,12 +957,13 @@ Item {
         id: homeScreen
         Home {
           service: root.service
+          requestsOpen: requests.visible
           onShortcutsRequested: shortcutHelp.open()
           onRequestsRequested: requests.open()
         }
       }
 
-      Component {id:searchScreen;SearchResults{service:root.service}}
+      Component {id:searchScreen;SearchResults{service:root.service; panel:requests}}
 
       Component {
         id: detailScreen

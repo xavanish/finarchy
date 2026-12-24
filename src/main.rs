@@ -32,6 +32,7 @@ mod recommendations;
 mod servers;
 mod spotlight;
 mod streaming;
+mod subtitle_choice;
 mod syncplay;
 mod tasks;
 mod users;
@@ -506,6 +507,7 @@ fn status(state: &State) -> Value {
     json!({
         "clientSettings": native.as_ref().ok(),
         "clientSettingsError": native.as_ref().err(),
+        "seerrScope": client_settings::seerr_scope(state),
         "configured": state.configured(),
         "server": state.config.server,
         "userName": state.config.user_name,
@@ -1061,7 +1063,7 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
             }
             index
         }
-        None => media::default_subtitle(state, source, &subtitles),
+        None => media::default_subtitle(state, &item_id, source, &subtitles),
     };
     let title = if is_season || is_series || params["together"] == true {
         string_of(&present_item(state, &item), "title")
@@ -1101,6 +1103,13 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
                 .ok_or("Invalid starting volume.")
         })
         .transpose()?;
+    // Episode changes inherit the previous level only if the destination has
+    // no preference. A same-title quality change keeps the live slider level.
+    let start_volume = if params["inheritVolume"] == true {
+        client_settings::volume(state, &item_id).or(start_volume)
+    } else {
+        start_volume.or_else(|| client_settings::volume(state, &item_id))
+    };
     if params["quality"].as_str().is_some_and(|q| q != "direct") && runtime == 0 {
         return Err(
             "Transcoding requires a finite video duration for safe resume and seeking.".into(),
@@ -1344,6 +1353,7 @@ fn main() {
             "dashboard",
             "branding",
             "search",
+            "seerrMatch",
             "inbox",
         ]
         .contains(&method.as_str())
@@ -1373,6 +1383,7 @@ fn main() {
                     "homePage" => home_page(&view, &params),
                     "recommendations" => recommendations::home(&view),
                     "search" => discovery::search(&view, &params),
+                    "seerrMatch" => discovery::seerr_match(&view, &params),
                     "inbox" => discovery::inbox(&view, &params),
                     "branding" => branding::get(&view),
                     "continue" => continue_watching(&view, &params),
@@ -1416,6 +1427,8 @@ fn main() {
             "library" => library(&state, &params),
             "details" => details(&state, &params),
             "subtitle" => subtitle(&state, &params),
+            "rememberSubtitle" => subtitle_choice::save(&state, &params),
+            "rememberVolume" => client_settings::save_volume(&state, &params),
             "nextup" => next_up::next(&state, &params),
             "userData" => user_data(&state, &params),
             "itemAction" => actions::request(&state, &params),

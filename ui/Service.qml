@@ -69,6 +69,7 @@ Item {
   property string serverError: ""
   property string userName: ""
   property string userId: ""
+  property string seerrScope: ""
   property string playbackSyncError: ""
   property bool playbackSyncPending: false
   property int playbackRecoveryCount: 0
@@ -323,6 +324,7 @@ Item {
     }
     root.userName = String(status.userName || "")
     root.userId = String(status.userId || "")
+    root.seerrScope = String(status.seerrScope || "")
     root._syncServer = String((status.playbackSync || {}).server || "")
     root._syncScope = String((status.playbackSync || {}).scope || "")
     applyPlaybackSync(status.playbackSync || {})
@@ -1185,6 +1187,52 @@ Item {
     root.loadLibrary(parent.start || 0,true)
   }
 
+  // Coalesce slider drags. Stop flushes before the backend retires the session.
+  Timer {
+    id: volumeSave
+    interval: 350
+    property var pending: null
+    onTriggered: root.flushVolume()
+  }
+  function chooseVolume(sessionId, level) {
+    if (root.temporaryConnectionId || !root.playing || root.playing.playSessionId !== sessionId
+        || !Number.isFinite(level)) return
+    volumeSave.pending = {playSessionId:sessionId, volume:Math.round(Math.max(0, Math.min(100, level)))}
+    volumeSave.restart()
+  }
+  function flushVolume() {
+    volumeSave.stop()
+    var pending = volumeSave.pending
+    volumeSave.pending = null
+    if (!pending || pending.playSessionId !== root.playing?.playSessionId) return
+    var server = root.server, user = root.userId
+    call("rememberVolume", pending, function(result, error) {
+      if (error && server === root.server && user === root.userId)
+        root.notice = qsTr("Could not save volume: %1").arg(error)
+    })
+  }
+
+  // Only selector actions call this. Initial tracks, reconnects and progress
+  // samples must never turn an automatic default into a permanent override.
+  function chooseSubtitle(index) {
+    var session = root.playing
+    var item = session || root.detail
+    if (!item) return
+    var id = session ? session.itemId : item.id
+    root.selectedSubtitle = index
+    if (root.detail && root.detail.id === id)
+      root.detail = Object.assign({}, root.detail, {selectedSubtitle:index})
+    if (root.temporaryConnectionId) return
+    var params = {itemId:id, index:index}
+    if (session) params.playSessionId = session.playSessionId
+    else if (index >= 0) params.track = (item.subtitles || []).find(t => t.index === index)
+    var server = root.server, user = root.userId
+    call("rememberSubtitle", params, function(result, error) {
+      if (error && server === root.server && user === root.userId)
+        root.notice = qsTr("Could not save subtitle preference: %1").arg(error)
+    })
+  }
+
   function inspect(item) {
     if (!item) return
     root.cancelNextUp()
@@ -1378,6 +1426,7 @@ Item {
     var quality=options&&options.quality || root.playbackQuality
     var params={itemId:item.id,title:item.title,fromStart:fromStart===true,quality:quality,confirmed:quality!=="direct"}
     if (options && options.together) params.together = true
+    if (options && (options.inheritVolume || options.expectedSeriesId)) params.inheritVolume = true
     if(options && options.subtitleIndex!==undefined)params.subtitleIndex=options.subtitleIndex
     // Let the backend select from the resolved episode rather than passing
     // the series or season page's empty selector as an explicit Off.
@@ -1491,7 +1540,7 @@ Item {
     if(!root.nextUpOpen || !root.nextUpItem || root.playbackSyncPending || root.playbackSyncError || root.playbackRecoveryCount>0 || !root.windowOpen || !root.configured)return
     var item=root.nextUpItem,context=root._nextUpContext,quality=context.quality || "direct"
     root.transitionMessage=qsTr("Opening the next episode…");root.transitioningNext=true
-    root.play(item,false,{keepFullscreen:true,quality:quality,startVolume:context.startVolume,startMuted:context.startMuted})
+    root.play(item,false,{keepFullscreen:true,quality:quality,inheritVolume:true,startVolume:context.startVolume,startMuted:context.startMuted})
   }
   Timer {
     objectName:"finarchyNextUpTimer"
@@ -1607,6 +1656,7 @@ Item {
   }
 
   function stop(options) {
+    root.flushVolume()
     root.advancedOpening = false
     if (watchGroup.active) watchGroup.leave()
     var ended=root.playing && !root.playing.together && options && options.ended===true && options.failed!==true && root.playing.type==="Episode" && root.playing.seriesId

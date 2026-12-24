@@ -217,7 +217,13 @@ fn tag(value: &Value) -> Option<&str> {
     })
 }
 
-fn analyze(agent: &ureq::Agent, url: &str, token: &str, deadline: Instant) -> Option<Frame> {
+fn fetch(
+    agent: &ureq::Agent,
+    url: &str,
+    token: &str,
+    deadline: Instant,
+    limit: usize,
+) -> Option<Vec<u8>> {
     let remaining = deadline.checked_duration_since(Instant::now())?;
     if remaining < Duration::from_millis(100) {
         return None;
@@ -234,13 +240,24 @@ fn analyze(agent: &ureq::Agent, url: &str, token: &str, deadline: Instant) -> Op
     let mut data = Vec::new();
     response
         .into_reader()
-        .take(262145)
+        .take(limit as u64 + 1)
         .read_to_end(&mut data)
         .ok()?;
-    if data.len() > 262144 {
-        return None;
-    }
-    Some(Preview::decode(&data)?.composition())
+    (data.len() <= limit).then_some(data)
+}
+
+fn backdrop(data: &[u8]) -> Option<String> {
+    let options = DecoderOptions::default()
+        .set_max_width(1920)
+        .set_max_height(1080)
+        .jpeg_set_max_scans(32)
+        .jpeg_set_out_colorspace(ColorSpace::Luma);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    decoder.decode().ok()?;
+    Some(format!(
+        "data:image/jpeg;base64,{}",
+        crate::actions::base64(data)
+    ))
 }
 
 pub fn summary(state: &State, id: &str, item: &Value) -> Result<Value, String> {
@@ -252,15 +269,13 @@ pub fn summary(state: &State, id: &str, item: &Value) -> Result<Value, String> {
     let server = &state.config.server;
     let token = state.token.as_deref().unwrap_or_default();
     let base = format!("{server}/Items/{id}/Images");
-    let logo = tag(&item["ImageTags"]["Logo"]).map(|t| {
-        format!("{base}/Logo?maxWidth=800&maxHeight=240&format=Png&tag={t}&api_key={token}")
-    });
-    let mut result = json!({"id":id,"type":item["Type"],"year":item["ProductionYear"],"logo":logo,
+    let mut result = json!({"id":id,"type":item["Type"],"year":item["ProductionYear"],"logo":null,
         "overview":item["Overview"],"officialRating":item["OfficialRating"],"runtimeTicks":item["RunTimeTicks"],
         "genres":item["Genres"],"trailers":item["RemoteTrailers"]});
     let agent = ureq::AgentBuilder::new().redirects(0).build();
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut best = f32::NEG_INFINITY;
+    let mut selected = None;
     for (i, value) in item["BackdropImageTags"]
         .as_array()
         .into_iter()
@@ -269,6 +284,7 @@ pub fn summary(state: &State, id: &str, item: &Value) -> Result<Value, String> {
         .enumerate()
     {
         let Some(t) = tag(value) else { continue };
+        selected.get_or_insert((i, t));
         let key = local_store::digest(&format!(
             "{server}\n{}\n{id}\n{i}\n{t}",
             state.config.user_id
@@ -277,15 +293,39 @@ pub fn summary(state: &State, id: &str, item: &Value) -> Result<Value, String> {
             let url = format!(
                 "{base}/Backdrop/{i}?maxWidth=384&maxHeight=256&format=Jpg&quality=85&tag={t}"
             );
-            let frame = analyze(&agent, &url, token, deadline)?;
+            let data = fetch(&agent, &url, token, deadline, 256 * 1024)?;
+            let frame = Preview::decode(&data)?.composition();
             cache(&key, Some(frame));
             Some(frame)
         });
         if let Some(frame) = frame.filter(|f| f.score > best) {
             best = frame.score;
             result["frame"] = json!(frame);
-            let image = format!("{base}/Backdrop/{i}?maxWidth=1920&maxHeight=1080&quality=92&tag={t}&api_key={token}");
-            result["backdrop"] = json!(image);
+            selected = Some((i, t));
+        }
+    }
+    // Keep credentials in the header, including the full-size and fallback
+    // requests. Never hand a network URL to the Spotlight image decoder.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let load = |path: &str, t: &str| {
+        let url =
+            format!("{base}/{path}?maxWidth=1920&maxHeight=1080&format=Jpg&quality=92&tag={t}");
+        backdrop(&fetch(&agent, &url, token, deadline, 2 * 1024 * 1024)?)
+    };
+    let image = selected.and_then(|(i, t)| load(&format!("Backdrop/{i}"), t));
+    result["backdrop"] = json!(image.or_else(|| {
+        result.as_object_mut()?.remove("frame");
+        load("Thumb", tag(&item["ImageTags"]["Thumb"])?)
+    }));
+    if let Some(t) = tag(&item["ImageTags"]["Logo"]) {
+        let url = format!("{base}/Logo?maxWidth=800&maxHeight=240&format=Png&tag={t}");
+        if let Some(bytes) = fetch(&agent, &url, token, deadline, 512 * 1024)
+            .filter(|data| crate::branding::valid_png(data))
+        {
+            result["logo"] = json!(format!(
+                "data:image/png;base64,{}",
+                crate::actions::base64(&bytes)
+            ));
         }
     }
     Ok(result)

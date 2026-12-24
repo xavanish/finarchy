@@ -58,7 +58,7 @@ fi
 # Optional source override permits a negative-control run against an old snapshot.
 ln -sfn "${FINARCHY_TEST_UI_ROOT:-$ROOT/ui}" "$WORK/ui"
 SCENARIO="${FINARCHY_TEST_SCENARIO:-ui}"
-case "$SCENARIO" in offline|together|requests|advanced|ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization|home-paging|spotlight|episode-navigation|subtitle-memory) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
+case "$SCENARIO" in offline|together|requests|unified-search|advanced|ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization|home-paging|spotlight|episode-navigation|subtitle-memory) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
 if [[ "$SCENARIO" == offline ]]; then
   export FINARCHY_TEST_BIN="${FINARCHY_TEST_BIN:-$ROOT/target/release/finarchy}"
   export FINARCHY_BIN="$WORK/backend"
@@ -77,8 +77,10 @@ if [[ "$SCENARIO" == together ]]; then
   for attempt in {1..100}; do [[ ! -s "$WORK/sync-ready" ]] || break; sleep 0.02; done
   test -s "$WORK/sync-ready"
 fi
-if [[ "$SCENARIO" == requests ]]; then ln -sfn "$ROOT/scripts" "$WORK/scripts"; fi
-if [[ "$SCENARIO" == requests ]]; then
+if [[ "$SCENARIO" == requests || "$SCENARIO" == unified-search ]]; then
+  ln -sfn "$ROOT/scripts" "$WORK/scripts"
+  XDG_DATA_HOME="$(mktemp -d "$WORK/requests-data-XXXXXX")"
+  export XDG_DATA_HOME
   rm -f "$WORK/seerr-port"
   python3 "$ROOT/tests/seerr.py" "$WORK/seerr-port" &
   server_pid=$!
@@ -92,6 +94,8 @@ if [[ "$SCENARIO" == spotlight ]]; then
   mkdir -p "$WORK/Images"
   ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=s=1280x720" -frames:v 1 -c:v png -f image2 "$WORK/Images/Backdrop"
   cp "$WORK/Images/Backdrop" "$WORK/Images/Thumb"
+  ffmpeg -hide_banner -loglevel error -y -i "$WORK/Images/Backdrop" -frames:v 1 "$WORK/banner.jpg"
+  export FINARCHY_TEST_BANNER="$(base64 -w0 "$WORK/banner.jpg")"
 fi
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i color=c=blue:s=640x360:r=24 \
   -f lavfi -i anullsrc=r=44100:cl=mono -f lavfi -i anullsrc=r=44100:cl=stereo \
@@ -137,6 +141,7 @@ if [[ "$QT_QPA_PLATFORM" == wayland && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]];
 fi
 # Keep the original 35-second deadline: readiness is not a longer blind sleep.
 timeout 35 quickshell --no-color -p "$WORK/shell.qml" 2>&1 | tee "$WORK/ui.log"
+if [[ "$SCENARIO" == unified-search ]]; then grep -q 'UNIFIED_SEARCH_DONE' "$WORK/ui.log"; fi
 if [[ "$SCENARIO" == advanced ]]; then
   grep -q 'PASS: Stop restores the details page after reopening' "$WORK/ui.log"
   # Verify the generated blue clip reached the embedded Qt surface.

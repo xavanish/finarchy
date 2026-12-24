@@ -151,7 +151,10 @@ fn language(code: &str) -> &str {
     }
 }
 
-pub fn default_subtitle(state: &State, source: &Value, tracks: &[Value]) -> i64 {
+pub fn default_subtitle(state: &State, id: &str, source: &Value, tracks: &[Value]) -> i64 {
+    if let Some(index) = crate::subtitle_choice::recalled(state, id, tracks) {
+        return index;
+    }
     let settings = crate::client_settings::load(state).unwrap_or_default();
     if settings["autoSubtitles"] == true {
         let order = string_of(&settings, "subtitleLanguages").to_ascii_lowercase();

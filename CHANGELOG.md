@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 — Discovery & Personalization
+
+Released 24 December 2026. Source installations must rebuild the helper with `make install`.
+
+- Spotlight loads its logo, backdrop and fallback artwork through the backend. Jellyfin credentials stay out of Spotlight image URLs and Qt image warnings.
+- Save Seerr watchlists and favorites locally, browse recommendations and upcoming releases, and customize the order and visibility of discovery rows.
+- Choose **Requests → Alerts → Alert settings** for private desktop notifications, availability-only alerts and optional checks while the window is closed. Click a notification to view the request.
+- Closing combined search details during paging clears the old query. A failed title lookup leaves other requests visible. Approvals recheck the title and seasons, and unread alerts follow resumed downloads.
+- Resume from Home with the last subtitle you picked in Details, the default player or Advanced mpv, including Off. Choices stay on this device, separate by server, saved account and movie or episode. Offline playback uses the choice when available.
+- Match the track after a library rescan rather than trusting its old number. If it’s missing, fall back to normal subtitle preferences.
+- Remember the volume you set for each movie or episode across restarts, including offline playback and Advanced mpv. Setting the slider to zero saves silence. Muting temporarily leaves the saved level alone.
+- Test a Seerr address before signing in, see supported login methods and start with your Jellyfin username filled in. A failed sign-in clears the password and keeps the address and username.
+- Remember the last successful Seerr address and login method per saved Jellyfin account. Optionally keep the HTTPS session in your desktop keyring and reconnect with **Use saved session**.
+- Load missing request titles in parallel. **All eligible seasons** now lists the exact seasons and checks them again before submitting. An empty selection cannot be submitted.
+- Browse Seerr in a full-window catalog with a featured title, horizontal discovery rows, paged poster grids, ratings, release dates and color-coded request statuses. You can turn off direct TMDB artwork on the sign-in form.
+- Choose **Play now** on available titles. Finarchy checks the current Jellyfin library for a matching media type and TMDB ID before starting playback.
+- Select **Include Seerr** in main search to see additional movies and series beside Jellyfin results. The combined grid labels each source and keeps matching library titles first. **See all on Seerr** opens the full search, including more pages and missing-season requests. This option resets when Finarchy closes or you change accounts.
+- Track Seerr transfers in **My requests**, with progress bars, estimated time remaining and a separate **Awaiting import** status. Enable **Alerts** for automatic checks and personal request updates in Finarchy’s bell.
+
 ## 0.3.0 — Cinematic Home, shared playback and offline viewing
 
 Released 16 December 2026. **Play** and **Resume** still use Qt Multimedia. The optional embedded mpv player requires a local build; see the [installation instructions](README.md#install).

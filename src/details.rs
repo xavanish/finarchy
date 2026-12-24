@@ -80,7 +80,7 @@ pub fn details(state: &State, params: &Value) -> Result<Value, String> {
         .cloned()
         .unwrap_or_default();
     let subtitles = media::subtitle_tracks(&streams);
-    result["selectedSubtitle"] = json!(media::default_subtitle(state, source, &subtitles));
+    result["selectedSubtitle"] = json!(media::default_subtitle(state, &id, source, &subtitles));
     result["subtitles"] = Value::Array(subtitles);
     // Do not expose filesystem paths or arbitrary server fields to the UI.
     result["streams"] = json!(streams

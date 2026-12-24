@@ -2,11 +2,23 @@
 
 **A native Jellyfin client for the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your active Omarchy theme.
 
-**v0.3.0 · Work in progress** · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+**v0.4.0 · Discovery & Personalization** · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
 ![Spotlight featuring The Last Horizon above Continue watching and My libraries](docs/screenshots/home.webp)
 
-## What’s new in 0.3.0
+## What’s new in 0.4.0
+
+Resume each movie or episode with its own subtitle selection and volume. In **Home → Requests**, browse Seerr, save titles to your watchlist and track downloads. To include Seerr in a library search, select **Include Seerr** after submitting a title.
+
+| [Browse Seerr](#connecting-seerr-optional) | [Search both services](#search-jellyfin-and-seerr-together) |
+| --- | --- |
+| [![Seerr discovery](docs/screenshots/seerr-stage.webp)](docs/screenshots/seerr-stage.webp) | [![Combined results](docs/screenshots/search-stage.webp)](docs/screenshots/search-stage.webp) |
+| [Track transfers](#track-seerr-requests) | [Personalize discovery](#personalize-seerr) |
+| [![Request progress](docs/screenshots/tracking-stage.webp)](docs/screenshots/tracking-stage.webp) | [![Release calendar](docs/screenshots/calendar-stage.webp)](docs/screenshots/calendar-stage.webp) |
+
+**Upgrading from source?** Run `make install` in your updated checkout before restarting the shell. A locally installed helper takes precedence over the bundled version.
+
+## Playback and library features
 
 Pick a film from **Spotlight**, invite friends with **Watch Together**, or save it for the train. If the film isn’t in your library yet, you can request it through **Seerr**.
 
@@ -15,12 +27,14 @@ Pick a film from **Spotlight**, invite friends with **Watch Together**, or save 
 | [![Movie details with Save offline, Watch Together and Advanced playback](docs/screenshots/details.webp)](docs/screenshots/details.webp) | [![Embedded mpv settings over a mountain lake, with HDR, equalizer and subtitle controls](docs/screenshots/advanced.webp)](docs/screenshots/advanced.webp) |
 | **Take movies and episodes offline** | **Join a SyncPlay group** |
 | [![Downloads with a transfer in progress and two offline films](docs/screenshots/downloads.webp)](docs/screenshots/downloads.webp) | [![Watch Together showing two groups and participants](docs/screenshots/together.webp)](docs/screenshots/together.webp) |
-| **Browse Seerr requests** | **Play with subtitles** |
-| [![Seerr trending titles, availability and request controls](docs/screenshots/requests.webp)](docs/screenshots/requests.webp) | [![Default player with subtitles and playback controls](docs/screenshots/player.png)](docs/screenshots/player.png) |
+| **Review Seerr notifications** | **Play with subtitles** |
+| [![Seerr request notifications](docs/screenshots/alerts-stage.webp)](docs/screenshots/alerts-stage.webp) | [![Default player with subtitles and playback controls](docs/screenshots/player.png)](docs/screenshots/player.png) |
 
-[Full 0.3.0 changelog](CHANGELOG.md) · [Install](#install) · [Update](#update-or-remove)
+[Full changelog](CHANGELOG.md) · [Install](#install) · [Update](#update-or-remove)
 
 ## What you can do
+
+- **Remember playback volume.** Adjust a movie or episode once and Finarchy restores its level on this device for your saved account. Mute is temporary; setting the slider to zero saves zero.
 
 - **Make Home your own.** Reorder rows such as Continue Watching, Next Up, Favorites, and recommendations. Browse your libraries, search for a title, or open the bell to see newly added media.
 - **Browse beyond the first twelve posters.** Use the arrows beside Recently added to explore an entire movie or series library. Each row loads more titles as you go.
@@ -28,7 +42,7 @@ Pick a film from **Spotlight**, invite friends with **Watch Together**, or save 
 - **Keep watching.** Use **Resume** to pick up where you stopped, or jump between TV episodes with **Previous episode** and **Next episode**. **Next Up** appears at the credits when Jellyfin provides a marker, or near the end otherwise. You can cancel the countdown or turn autoplay off in Settings.
 - **Watch your way.** Go fullscreen, switch audio tracks, turn on subtitles, or skip an intro or recap when Jellyfin marks it. Finarchy plays the original file by default. You can ask Jellyfin to convert it to a 1080p, 720p, or 480p stream when needed.
 - **Advanced player (optional).** After [building the module](#install), choose **Advanced · mpv** on a movie or episode to Direct Play inside Finarchy. Open **Settings** over the video for tracks, three-band EQ, subtitle scale and delay, decoding, HDR tone mapping and interpolation. Settings apply to this playback only. Use Space to pause, arrows to seek or adjust volume, M to mute, F or double-click for fullscreen and Q to stop.
-- **Subtitle priority.** In Settings → Subtitles, choose your languages in order and prefer external or embedded subtitles within each language. Manual choices and Off still work.
+- **Subtitle priority.** In Settings → Subtitles, choose your languages in order and prefer external or embedded subtitles within each language. Finarchy remembers manual choices, including Off, for that movie or episode on this device and account. If the track disappears, the normal preference applies.
 - **Media requests.** Open **Home → Requests** to search Seerr, request movies or seasons and track their status. Seerr request managers can approve or decline pending requests.
 - **Watch Together.** Use Jellyfin SyncPlay to share playback with others on the same server.
 - **Offline mode.** Save movies and episodes to this device and sync watch progress after reconnecting.
@@ -50,11 +64,51 @@ Copies are private to the local OS user and grouped by server and account under 
 
 This version uses Direct Play for a single movie or episode. Group playback disables automatic Next Up, quality changes and local reconnect. If the connection drops or the group changes titles, rejoin from Home. The optional mpv player runs separately from SyncPlay.
 
+## Search Jellyfin and Seerr together
+
+Submit a movie or series title in the top search bar. Main search starts with Jellyfin only. Select **Include Seerr** on the results page to also send that title and future submitted searches to Seerr. Sign in or choose **Use saved session** if prompted. Turn the option off at any time. It resets when you close Finarchy, change accounts or disconnect from Seerr.
+
+Jellyfin posters come first and keep their usual playback controls. The grid adds titles from the first Seerr page, skipping matches with the same media type and TMDB ID among loaded library results. Select a Seerr poster to check availability or review a request. **See all on Seerr** shows every match, including titles already in your library, and lets you page through more results. This is also where you can request missing seasons of a series you already have.
+
+**Media type** filters both sources in the combined grid. Sorting and watch status apply to Jellyfin. If one server fails, you can retry it while browsing results from the other.
+
 ## Connecting Seerr (optional)
 
-With Python 3 installed, enter the base URL of your configured Seerr server, for example `https://seerr.example.org` (not `/api/v1`). HTTP is supported only on `127.0.0.1` and `[::1]`. Choose Jellyfin username or local Seerr email and sign in. These credentials go directly to the Seerr address you enter; Finarchy doesn't reuse your saved Jellyfin token or require an administrator API key. **Disconnect** drops the local session. Switching Finarchy accounts or restarting the shell also clears it.
+1. With Python 3 installed, open **Home → Requests**. Enter the HTTPS address of a Seerr server you trust, for example `https://seerr.example.org`. Leave off `/login` and `/api/v1`. HTTP works only on `127.0.0.1` and `[::1]`.
+2. Select **Test connection** to check the server’s public settings without credentials. Choose **Jellyfin** (your username is filled in) or **Seerr local** (your email). Posters and backdrops load directly from `image.tmdb.org` by default. Turn off **Show posters and backdrops** before signing in to use text cards instead. This preference is saved per saved Jellyfin account. Credentials go directly to the Seerr address. Finarchy never saves the password or reuses your Jellyfin token.
+3. After successful sign-in, Finarchy remembers the address and method for this saved Jellyfin account. The session normally lasts until you disconnect, change accounts or restart the shell. **Remember me** optionally stores an HTTPS session in the desktop keyring using `secret-tool`. On your next visit choose **Use saved session**. If it has expired, sign in again. Temporary connections save nothing.
 
-Requests use the server's standard non-4K settings, permissions, quotas and automatic approval rules. Enable **Alerts** to check your 50 most recently updated requests every two minutes while the Finarchy window is open and playback is idle. The first check establishes a baseline. New availability appears in Finarchy, not as a system notification. Use **Refresh** for current status. If a submission loses its connection, check **My requests** before trying again.
+**Disconnect** or **Forget saved session** removes the local keyring entry and keeps the server address. If your keyring is unavailable, Finarchy reports the problem and never writes a session cookie to its preferences. When requesting TV, **All eligible seasons** submits only the season numbers shown for review. If a selected season becomes unavailable, review the series again.
+
+**Discover** shows trending, popular and upcoming movies and series. Select a poster for details or **See all** for a paged grid. **Back** returns to the row you were browsing. **Play now** checks for a matching movie or series in your Jellyfin account using its TMDB ID. A series uses the usual resume or next episode behavior. Availability in Seerr does not guarantee access in Jellyfin.
+
+Requests use the server's standard non-4K settings, permissions, quotas and automatic approval rules. If a submission loses its connection, check **My requests** before trying again.
+
+### Personalize Seerr
+
+Open **Requests** and select **+ Watchlist** or **☆ Favorite** on a movie or series, including upcoming titles. Select the same button again to remove it. Each list holds up to 200 titles. These actions change only your local lists. They do not submit requests or change Jellyfin favorites.
+
+- **For you** asks Seerr for recommendations when you open it. It uses up to three recently saved favorites, filling any remaining slots from your watchlist. Already saved titles are excluded.
+- **Calendar** combines the first two pages of upcoming movies and series premieres from each Seerr feed. It lists dates from today onward, with a star beside favorites. Dates can change and don't indicate library availability.
+- **Customize** lets you hide, restore and reorder discovery rows. Choose **Save rows** to apply your layout. The first populated row supplies featured titles.
+
+Finarchy stores media types, TMDB IDs and discovery settings on this device for the current Jellyfin account, Seerr address and Seerr user. Temporary accounts keep them for the session only.
+
+### Track Seerr requests
+
+Open **Requests → My requests** and select a title. Finarchy shows the percentage and estimated time remaining when Seerr reports them. The percentage covers the transfers currently in the server queue. For TV, only transfers identified with a requested season count. **Awaiting import** means the transfer finished and the title is still waiting for library confirmation. Use **Refresh** for a fresh reading.
+
+Turn on **Alerts** to watch the 50 most recently updated personal requests. The first check is silent. Finarchy checks every 30 seconds in **My requests** and request details, or every two minutes elsewhere. Checks pause during playback and request review. Closing the window pauses checks by default.
+
+The bell shows one unread update per request, including approvals, download starts, failures and availability. Select it to fetch current details. Opening an update never starts playback. **Mark all read** clears both Jellyfin and Seerr notifications. Seerr alerts stay in memory inside Finarchy and clear when you disable alerts, end the session or change accounts.
+
+### Desktop notifications
+
+With **Alerts** on, open **Alert settings** and enable **Desktop notifications**. This uses `notify-send` from `libnotify`. Desktop alerts hide titles, account names and status by default. Turn off **Hide request status** to include the status, or turn on **Only when available** to skip intermediate desktop alerts.
+
+Click a notification to open the current request details. If several requests change together, one notification opens an available title first. The bell lists the remaining updates. Desktop delivery depends on your notification service and Do Not Disturb settings.
+
+Enable **Check while the window is closed** separately to keep checking every two minutes with the current session. Exiting Finarchy, disconnecting, switching accounts or restarting the shell ends monitoring. These choices last for the current session and never restore a saved login automatically.
 
 ## Install
 
@@ -68,7 +122,7 @@ In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.
 omarchy plugin add https://github.com/xavanish/finarchy.git --enable
 ```
 
-The [Jellyfin helper](prebuilt/README.md) is bundled for Linux x86‑64, including SyncPlay and Offline Mode. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
+Public Linux x86‑64 releases include the Jellyfin helper. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
 
 ### Optional embedded mpv player
 

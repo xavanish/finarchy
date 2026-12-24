@@ -65,12 +65,12 @@ ShellRoot {
         var hero = test.find(home,"finarchySpotlight")
         if (test.step === 0) {
           test.verify(hero && hero.height > 240 && hero.picks.length === 3, "round-robin excludes Live TV and repeated episodes")
-          test.verify(hero.front && hero.front.status === Image.Ready && String(hero.front.source).includes("Backdrop"), "real backdrop takes priority over thumb")
-          test.verifyFrame(hero, "wide layout")
+          test.verify(!hero.front && !hero.pick.art && !hero.title.landscapeImages, "waiting for private artwork never loads the list URL")
+          test.verify(!hero.inlineArt("https://example.invalid/art?api_key=fixture","jpeg"),"network artwork rejected even with an older helper")
           test.verify(state.requests.length === 1 && state.requests[0].id === "1" && state.requests[0].smart, "analyzes only the visible title")
           state.requests.shift().reply({id:"1",type:"Movie",runtimeTicks:75000000000,officialRating:"PG",
-            logo:"file://"+test.path+"/Images/Thumb?logo",
-            backdrop:"file://"+test.path+"/Images/Backdrop?selected",
+            logo:"data:image/png;base64,"+Quickshell.env("FINARCHY_TEST_AVATAR"),
+            backdrop:"data:image/jpeg;base64,"+Quickshell.env("FINARCHY_TEST_BANNER"),
             frame:{top:0.05,bottom:0.57,focus:0.24,left:0.8},
             overview:"Two explorers follow a mysterious signal beyond the edge of the known world. A final message from home forces them to choose between discovery and the journey back.",
             genres:["Adventure","Sci-Fi"],trailers:[{Url:"file:///bad"},{Url:"https://example.invalid/trailer"}]},"")
@@ -82,7 +82,7 @@ ShellRoot {
           test.verify(state.resumed === "1" && state.inspected === "1","play and details use the featured movie")
         } else if (test.step === 1) {
           var art = hero.front.picture
-          test.verify(String(art.source).includes("selected") && art.width > art.fit,
+          test.verify(String(art.source).startsWith("data:image/jpeg;base64,") && art.width > art.fit,
             "selected alternative uses more of the banner than the fallback")
           test.verify(art.y + 0.05*art.height >= -1 && art.y + 0.57*art.height <= hero.height + 1,
             "the crop protects the full face band")
@@ -104,8 +104,7 @@ ShellRoot {
           test.verify(test.find(hero,"spotlightTitle").visible,"missing logo restores text immediately")
         } else if (test.step === 4) {
           var nav = test.find(hero,"spotlightNavigation")
-          test.verifyFrame(hero, "maximized layout")
-          hero.grabToImage(result=>result.saveToFile(test.path+"/maximized.png"))
+          test.verify(!hero.front,"no prior title or authenticated URL appears while the series loads")
           test.verify(nav.y > hero.height / 2 && nav.y + nav.height <= hero.height,
             "navigation stays together at the bottom after enlarging a compact window")
           test.pending = state.requests.shift()
@@ -117,6 +116,12 @@ ShellRoot {
           test.verify(hero.title.id === "2","previous wraps to last title")
         } else if (test.step === 5) {
           test.verify(state.requests.length === 1,"returning to a cached item does not refetch")
+          state.requests.shift().reply({id:"2",backdrop:"data:image/jpeg;base64,"+Quickshell.env("FINARCHY_TEST_BANNER")},"")
+        } else if (test.step === 6) {
+          test.verifyFrame(hero, "maximized layout")
+          hero.grabToImage(result=>result.saveToFile(test.path+"/maximized.png"))
+          hero.reset()
+        } else if (test.step === 7) {
           var late = state.requests.shift()
           state.userId = "two"
           late.reply({id:"2",overview:"Previous user"},"")

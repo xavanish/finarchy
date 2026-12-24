@@ -25,12 +25,21 @@ ShellRoot {
       test.verify(state.selectedSubtitle===2,"details restore the account's server-selected track")
       state.play(state.detail,false)
       test.verify(state.calls.slice(-1)[0].params.subtitleIndex===2,"details playback preserves the selected track")
-      state.selectedSubtitle=-1
+      state.chooseSubtitle(2)
+      var choice=state.calls.slice(-1)[0]
+      test.verify(choice.method==="rememberSubtitle" && choice.params.track.index===2 && choice.params.itemId==="abc","Details saves only an explicit track choice")
+      state.chooseSubtitle(-1)
+      test.verify(state.calls.slice(-1)[0].params.index===-1 && state.detail.selectedSubtitle===-1,"Off updates saved and cached choice")
       state.play(state.detail,false)
       test.verify(state.calls.slice(-1)[0].params.subtitleIndex===-1,"explicit Off is not replaced by a remembered subtitle")
       state.homeView()
       state.play(movie,false)
       test.verify(state.calls.slice(-1)[0].params.subtitleIndex===undefined,"Home playback lets the backend resolve the current server preference")
+      state.playing={itemId:"abc",playSessionId:"active"}
+      state.chooseSubtitle(7)
+      choice=state.calls.slice(-1)[0]
+      test.verify(choice.method==="rememberSubtitle" && choice.params.playSessionId==="active" && choice.params.index===7,"Home player saves manual choice against the active session")
+      state.playing=null
       state.play(movie,false,{subtitleIndex:3})
       test.verify(state.calls.slice(-1)[0].params.subtitleIndex===3,"quality/recovery explicit selection still wins")
       state.inspect(movie)

@@ -34,4 +34,5 @@ test: build
 	FINARCHY_TEST_BIN="$(CURDIR)/target/release/finarchy" python3 tests/discovery.py
 	python3 tests/setup.py
 	python3 tests/metadata.py
+	python3 tests/test_seerr.py
 	python3 tests/lab/test-resumed-identity.py

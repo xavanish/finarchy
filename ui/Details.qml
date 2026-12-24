@@ -194,7 +194,7 @@ Item {
               visible: !root.folder
               tracks: root.item.subtitles || []
               selectedTrack: root.service.selectedSubtitle
-              onChosen: trackIndex => root.service.selectedSubtitle = trackIndex
+              onChosen: trackIndex => root.service.chooseSubtitle(trackIndex)
             }
             DetailText {
               width: parent.width

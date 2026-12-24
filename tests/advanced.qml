@@ -7,6 +7,7 @@ ShellRoot {
   property int step: 0
   property var reports: []
   property var finalSample
+  property var savedVolume
   property bool captured: false
   property double clickedAt: 0
   property var pending
@@ -53,6 +54,7 @@ ShellRoot {
       }
       if (method === "subtitle") callback({cues:[{start:0,end:5800,text:"Example"}]},"")
       if (method === "playback") test.reports.push(params)
+      if (method === "rememberVolume") test.savedVolume = params
       if (method === "stop") test.finalSample = params
     }
   }
@@ -65,6 +67,7 @@ ShellRoot {
       if (test.finalSample) {
         if (test.step===4) {
           test.check(!test.finalSample.failed && !app.playbackFullscreen && !player,"Stop restores the details page after reopening")
+          test.check(test.savedVolume?.volume===23 && test.savedVolume.playSessionId==="fixture","immediate Stop flushes the last mpv volume change")
           Qt.quit()
           return
         }
@@ -117,6 +120,8 @@ ShellRoot {
         test.step++
         player.send(["quit"])
       } else if (test.step===4 && player.ready) {
+        test.check(!test.savedVolume,"mpv startup volume is not saved as a manual choice")
+        player.changeVolume(23)
         test.find(player,"advancedStop").clicked()
       }
     }

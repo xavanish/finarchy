@@ -54,6 +54,13 @@ Item {
       surface.item.write(JSON.stringify({command:command, request_id:id || 0}) + "\n")
   }
   function set(name, value) { send(["set_property", name, value], 1) }
+  property real chosenVolume: 80
+  function changeVolume(value) {
+    if (!session || stopping) return
+    chosenVolume = Math.max(0, Math.min(100, value))
+    set("volume", chosenVolume)
+    service.chooseVolume(session.playSessionId, chosenVolume)
+  }
   function launch() {
     if (!service.playing?.advanced || stopping || launched) return
     session = service.playing
@@ -62,8 +69,8 @@ Item {
     launched = true
     updateDisplay()
     positionCaptions()
-    var volume = session.startVolume ?? prefs.defaultVolume ?? 80
-    set("volume", volume)
+    chosenVolume = session.startVolume ?? prefs.defaultVolume ?? 80
+    set("volume", chosenVolume)
     set("mute", !!session.startMuted)
     set("pause", !!session.startPaused)
     var track = (session.audioTracks || []).find(t => t.index === session.defaultAudioIndex && t.nativeIndex >= 0)
@@ -224,7 +231,7 @@ Item {
     case Qt.Key_Space: root.send(["cycle","pause"]); break
     case Qt.Key_Left: root.seek(-(prefs.seekBack || 15)); break
     case Qt.Key_Right: root.seek(prefs.seekForward || 15); break
-    case Qt.Key_Up: case Qt.Key_Down: root.send(["add","volume",event.key===Qt.Key_Up ? 5 : -5]); break
+    case Qt.Key_Up: case Qt.Key_Down: root.changeVolume(root.chosenVolume + (event.key===Qt.Key_Up ? 5 : -5)); break
     case Qt.Key_F: root.fullscreenRequested(); break
     case Qt.Key_M: root.send(["cycle","mute"]); break
     case Qt.Key_Q: root.service.stop(); break
@@ -240,7 +247,7 @@ Item {
     onPositionChanged:root.reveal()
     onClicked:{root.forceActiveFocus();root.reveal();if(root.ready && root.prefs.clickPause!==false) singleClick.restart()}
     onDoubleClicked:{singleClick.stop();root.fullscreenRequested()}
-    onWheel:event=>{if(root.prefs.wheelVolume!==false) root.send(["add","volume",event.angleDelta.y>0 ? 5 : -5]);root.reveal()}
+    onWheel:event=>{if(root.prefs.wheelVolume!==false) root.changeVolume(root.chosenVolume + (event.angleDelta.y>0 ? 5 : -5));root.reveal()}
   }
   Timer { id:singleClick; interval:Qt.styleHints.mouseDoubleClickInterval; onTriggered:root.send(["cycle","pause"]) }
   DetailText {
@@ -282,7 +289,7 @@ Item {
         Button { bordered:true; text:root.state.pause ? qsTr("Play") : qsTr("Pause"); enabled:root.ready; onClicked:root.send(["cycle","pause"]) }
         Button { objectName:"advancedStop"; bordered:true; text:qsTr("Stop"); onClicked:root.service.stop() }
         Button { bordered:true; text:root.state.mute ? qsTr("Unmute") : qsTr("Mute"); onClicked:root.send(["cycle","mute"]) }
-        Controls.Slider { visible:bar.width>Style.space(620); width:Style.space(126); to:100; value:root.state.volume || 0; onMoved:root.set("volume",value) }
+        Controls.Slider { visible:bar.width>Style.space(620); width:Style.space(126); to:100; value:root.state.volume || 0; onMoved:root.changeVolume(value) }
         Button { objectName:"advancedSettings"; bordered:true; text:qsTr("Settings"); enabled:root.ready; onClicked:settings.open() }
         Button { objectName:"advancedFullscreen"; bordered:true; text:root.fullscreen ? qsTr("Exit fullscreen") : qsTr("Fullscreen"); enabled:root.ready; onClicked:root.fullscreenRequested() }
       }
@@ -326,7 +333,7 @@ Item {
         width: parent.width
         enabled: root.ready
         spacing: Style.space(8)
-        Adjustment { label:qsTr("Volume %1%").arg(Math.round(value)); to:100; value:root.state.volume || 0; onAdjusted: amount => root.set("volume",amount) }
+        Adjustment { label:qsTr("Volume %1%").arg(Math.round(value)); to:100; value:root.state.volume || 0; onAdjusted: amount => root.changeVolume(amount) }
         Flow {
           width: parent.width
           spacing: Style.space(8)
@@ -366,7 +373,10 @@ Item {
           width: parent.width
           tracks: (root.session || {}).subtitles || []
           selectedTrack: root.subtitle
-          onChosen: index => root.selectSubtitle(index)
+          onChosen: index => {
+            root.service.chooseSubtitle(index)
+            root.selectSubtitle(index)
+          }
         }
         Adjustment { id:size; label:qsTr("Scale %1×").arg(value.toFixed(2)); from:0.5; to:2; step:0.05; value:Math.max(0.5,Math.min(2,(root.prefs.subtitleSize || 24)/24)); onAdjusted: amount => root.set("sub-scale",amount) }
         Adjustment { label:qsTr("Delay %1 s").arg(value.toFixed(1)); from:-5; to:5; step:0.1; onAdjusted: amount => root.set("sub-delay",amount) }

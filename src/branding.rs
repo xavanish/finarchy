@@ -177,7 +177,7 @@ fn logo_data(server: &str, url: &str) -> Option<Vec<u8>> {
     valid_png(&bytes).then_some(bytes)
 }
 
-fn valid_png(bytes: &[u8]) -> bool {
+pub(crate) fn valid_png(bytes: &[u8]) -> bool {
     // PNG is the native wordmark format; reject active SVG/HTML and huge rasters.
     if bytes.len() > MAX_LOGO
         || bytes.len() < 24

@@ -93,6 +93,27 @@ class Discovery(unittest.TestCase):
         return self.rpc("connections",action="commit",operation=operation)
     def item(self,index,when="2026-11-07T20:00:00.0000000Z",kind="Movie"):
         return {"Id":format(index,"032x"),"Name":f"<b>Synthetic {index}</b>","Type":kind,"DateCreated":when,"SeriesName":"Synthetic series","IndexNumber":index,"ParentIndexNumber":1}
+    def test_seerr_match_requires_unique_visible_type_and_provider(self):
+        self.login(0)
+        server=self.servers[0]
+        args=dict(title="Ocean & Stars",kind="movie",mid=12)
+        server.items=[dict(self.item(1),ProviderIds={"Tmdb":"11"}),
+                      dict(self.item(2,kind="Series"),ProviderIds={"Tmdb":"12"})]
+        self.assertIn("No matching",self.rpc("seerrMatch",error=True,**args))
+        self.assertIn("SearchTerm=Ocean%20%26%20Stars",server.gets[-1][0])
+        correct=dict(self.item(3),ProviderIds={"TMDb":"12"})
+        server.items.append(correct)
+        self.assertEqual(self.rpc("seerrMatch",jellyfinId=correct["Id"],**args)["id"],correct["Id"])
+        self.assertIn("Ids="+correct["Id"],server.gets[-1][0])
+        server.items.append(dict(self.item(4),ProviderIds={"Tmdb":"12"}))
+        self.assertIn("Multiple editions",self.rpc("seerrMatch",error=True,**args))
+        self.assertEqual(self.rpc("seerrMatch",**dict(args,kind="tv"))["type"],"Series")
+        for invalid in [dict(kind="person"),dict(mid=0),dict(mid="12"),dict(title="")]:
+            self.rpc("seerrMatch",error=True,**dict(args,**invalid))
+        server.expired=True
+        self.rpc("seerrMatch",error=True,**args)
+        self.assertEqual(len(server.posts),1)
+
     def test_independent_credentials_survive_switch_restart_and_signout(self):
         self.login(0);self.login(1)
         self.assertEqual(self.select(0)["server"],self.url(0))
@@ -152,6 +173,7 @@ class Discovery(unittest.TestCase):
         self.assertTrue(status["configured"])
         self.assertEqual(status["server"],self.url(1))
         self.assertEqual(status["temporaryConnectionId"],entry["id"])
+        self.assertIsNone(status["seerrScope"])
         self.assertEqual([(row["id"],row["url"],row["active"]) for row in status["connections"]["entries"]],[(entry["id"],self.url(0),False)])
         self.assertEqual(self.servers[1].posts[-1][1],{"Username":"temporary-viewer","Pw":"synthetic-password"})
         self.assertNotEqual(self.servers[1].login_headers[-1],self.servers[0].login_headers[-1])
@@ -273,6 +295,19 @@ class Discovery(unittest.TestCase):
         self.rpc("library",parentId="f"*32,type="episodes")
         query=parse_qs(urlsplit(self.servers[0].gets[-1][0]).query)
         self.assertEqual(query["IncludeItemTypes"],["Episode"])
+
+    def test_search_returns_only_unambiguous_tmdb_numbers(self):
+        self.login(0)
+        server=self.servers[0]
+        server.items=[dict(self.item(i),ProviderIds=ids) for i,ids in enumerate([
+            {"TMDb":"19","Imdb":"private"}, {"tmdb":"19","Tmdb":"20"}, {"Tmdb":"0"},
+            {"Tmdb":"19x"}, {"Tmdb":"2147483648"}, {"Tmdb":True}, {}],1)]
+        items=self.rpc("search",query="Echo")["items"]
+        fields=parse_qs(urlsplit(server.gets[-1][0]).query)["Fields"]
+        self.assertEqual(len(fields),1)
+        self.assertIn("ProviderIds",fields[0].split(","))
+        self.assertEqual([it.get("tmdbId") for it in items],[19]+[None]*6)
+        self.assertNotIn("private",json.dumps(items))
 
     def test_search_encoding_pagination_and_read_only_scope(self):
         self.login(0);self.servers[0].items=[self.item(i) for i in range(61)]

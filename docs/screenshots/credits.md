@@ -1,6 +1,6 @@
 # Demo library artwork
 
-The 0.3.0 screenshots and Marketplace preview use fictional titles and sample data. The landscape photographs are used under the [Unsplash License](https://unsplash.com/license), separate from Finarchy’s MIT license.
+The 0.3.0 screenshots, 0.4.0 Seerr and unified search previews and Marketplace preview use fictional titles and sample data. The landscape photographs are used under the [Unsplash License](https://unsplash.com/license), separate from Finarchy’s MIT license.
 
 [The Last Horizon](https://images.unsplash.com/photo-1519681393784-d120267933ba) ·
 [After Midnight](https://images.unsplash.com/photo-1519608487953-e999c86e7455) ·

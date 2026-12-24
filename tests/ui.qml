@@ -642,6 +642,8 @@ ShellRoot {
     property bool windowOpen: false
     property var detail: null
     property int selectedSubtitle: 2
+    function chooseSubtitle(index) { selectedSubtitle = index }
+    function chooseVolume(sessionId, level) { }
     property var playing: null
     property bool nextUpOpen:false
     property bool transitioningNext:false

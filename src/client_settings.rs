@@ -111,7 +111,7 @@ fn scope(server: &str, user: &str) -> String {
     .map(|b| format!("{b:02x}"))
     .collect()
 }
-fn path(state: &State) -> Result<PathBuf, String> {
+fn account_scope(state: &State) -> Result<String, String> {
     if !state.configured() {
         return Err("Sign in before loading native settings.".into());
     }
@@ -120,10 +120,46 @@ fn path(state: &State) -> Result<PathBuf, String> {
     } else {
         &state.config.server_id
     };
-    Ok(crate::data_dir().join(format!(
-        "settings-{}.json",
-        scope(server, &state.config.user_id)
-    )))
+    Ok(scope(server, &state.config.user_id))
+}
+pub fn seerr_scope(state: &State) -> Option<String> {
+    if state.temporary.is_some() || state.config.user_id.is_empty() {
+        return None;
+    }
+    account_scope(state).ok()
+}
+pub fn item_path(state: &State, id: &str, folder: &str) -> Result<PathBuf, String> {
+    if !crate::media::valid_id(id) || state.temporary.is_some() {
+        return Err("Item preferences require a saved account and valid item.".into());
+    }
+    let scope = account_scope(state)?;
+    let key = crate::local_store::digest(&format!("{scope}:{}", id.to_ascii_lowercase()));
+    Ok(crate::data_dir().join(folder).join(format!("{key}.json")))
+}
+
+pub fn volume(state: &State, id: &str) -> Option<u64> {
+    let file = item_path(state, id, "volume-choices").ok()?;
+    let saved = crate::local_store::read(&file, 1024).ok()??;
+    saved["volume"].as_u64().filter(|n| *n <= 100)
+}
+
+pub fn save_volume(state: &State, params: &Value) -> Result<Value, String> {
+    let active = state
+        .playing
+        .as_ref()
+        .filter(|p| params["playSessionId"] == p.play_session_id)
+        .ok_or("Playback session has changed.")?;
+    let value = params["volume"]
+        .as_u64()
+        .filter(|n| *n <= 100)
+        .ok_or("Invalid volume.")?;
+    let file = item_path(state, &active.item_id, "volume-choices")?;
+    crate::local_store::write(&file, &json!({"version":1,"volume":value}), 1024)?;
+    Ok(json!({"saved":true}))
+}
+
+fn path(state: &State) -> Result<PathBuf, String> {
+    Ok(crate::data_dir().join(format!("settings-{}.json", account_scope(state)?)))
 }
 fn load_path(path: &Path) -> Result<Value, String> {
     let metadata = match fs::symlink_metadata(path) {

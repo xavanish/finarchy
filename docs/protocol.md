@@ -9,7 +9,17 @@ One JSON object per line, both ways.
 ```
 
 Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
-`play`, `subtitle`, `stop`, `userData`, `itemAction`, `account`, `dashboard`, `users`, `libraries`, `plugins`, `tasks`, `profile`, `connections`, `search`, `inbox`, `server`, `branding`, `nextup`, `playback`, `episodeNeighbors`, `offline`.
+`play`, `subtitle`, `rememberSubtitle`, `rememberVolume`, `stop`, `userData`, `itemAction`, `account`, `dashboard`, `users`, `libraries`, `plugins`, `tasks`, `profile`, `connections`, `search`, `seerrMatch`, `inbox`, `server`, `branding`, `nextup`, `playback`, `episodeNeighbors`, `offline`.
+
+- `status` includes `seerrScope`, an opaque local preference namespace for a saved
+  account. The separate `scripts/seerr.py` process owns its own authenticated
+  session. The Jellyfin token is never used for Seerr.
+- `rememberSubtitle`: `itemId`, `index` (−1 means Off), and the active
+  `playSessionId` or the matching Details `track`. `rememberVolume` requires
+  `playSessionId` and integer `volume` (0–100). Both store per-item local choices.
+- `seerrMatch`: `kind` (`movie` or `tv`), TMDB `mid`, `title` and optional
+  `jellyfinId` hint. Read-only match against the signed-in library. The caller
+  separately initiates playback after the match succeeds.
 
 - `offline`: `action:"list"` returns `items` and `transfers` for the current
   saved account. Other actions require `itemId`. `download` accepts an optional
@@ -32,6 +42,7 @@ Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
 - `search`: `query` plus optional zero-based `start`, `sort`, `descending`, `filter`,
   `type` (all/movies/shows only); 60 Movie/Series results, a 200-character query limit and fresh
   account validation. `nextStart` advances past the raw page before deduplication.
+  A validated `tmdbId` is included where available for combined search.
 - `inbox`: `get`, `refresh`, `read` (`id`) or `readAll`. These only change local
   private notification state, never Jellyfin user data or preferences.
 - `home`: returns libraries, Continue watching and a bounded `nextUp` episode list
@@ -116,6 +127,9 @@ Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
 - `library`: `parentId`, optional `start`/`sort`/`descending`/`filter`/`type`; fixed
   60-item pages, total/start/pageSize result, fresh account identity checks.
 - `details`: `itemId` to fetch metadata, stream descriptions, and child items.
+  With `spotlight:true`, returns display metadata, optional framing and bounded
+  inline JPEG and PNG artwork. The helper uses authenticated requests without
+  redirects for these images. Only composition geometry is cached on disk.
 - `play`: `itemId`, optional `title`, `fromStart`, `subtitleIndex`, `audioIndex`,
   `quality`, `startPaused`, `startVolume`; non-direct quality requires `confirmed`.
   `expectedSeriesId` rechecks that a target selected by episode navigation still

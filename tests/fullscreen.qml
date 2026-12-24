@@ -69,6 +69,7 @@ ShellRoot {
     function stop() { stops++ }
     function loadSubtitle(index, callback) { callback({cues:[{start:0,end:600000,text:"Subtitles stay visible while every control fades."}]},"") }
     function updatePlayback() {}
+    function chooseVolume(sessionId, level) {}
     function reportPlayback() {}
   }
   FloatingWindow {
