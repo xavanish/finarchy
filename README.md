@@ -124,7 +124,7 @@ In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.
 omarchy plugin add https://github.com/xavanish/finarchy.git --enable
 ```
 
-Public releases include the Jellyfin helper for Linux x86‑64. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
+This branch includes the [Jellyfin helper](prebuilt/README.md) for Linux x86‑64. The Add Plugin command above installs the public version from `main`. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
 
 ### Optional embedded mpv player
 
