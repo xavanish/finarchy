@@ -2,7 +2,9 @@
 
 **A native Jellyfin client for the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your active Omarchy theme.
 
-**v0.4.0 · Discovery & Personalization** · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+**v0.4.1-stage.1 · Staging** · [Testing notes](docs/staging.md) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+
+This staging build keeps Jellyfin credentials out of player and library artwork URLs. **Copy Jellyfin Link** copies a web link that requires your own sign-in. Rebuild any local helper override with `make install` before testing.
 
 ![Spotlight featuring The Last Horizon above Continue watching and My libraries](docs/screenshots/home.webp)
 
@@ -122,7 +124,7 @@ In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.
 omarchy plugin add https://github.com/xavanish/finarchy.git --enable
 ```
 
-The [Jellyfin helper](prebuilt/README.md) is bundled for Linux x86‑64, including playback memory, SyncPlay and Offline Mode. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
+Public releases include the Jellyfin helper for Linux x86‑64. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
 
 ### Optional embedded mpv player
 
@@ -172,7 +174,7 @@ For a source install, pull the changes, run `make install`, then restart the she
 
 Finarchy is a work in progress, and we’ll keep maintaining and improving it. Some video and subtitle formats may not work, and the administration screens cover only part of Jellyfin’s web dashboard. See the [user guide](docs/user-guide.md) for what’s supported.
 
-Finarchy doesn’t save your password. It remembers your sign-in on this computer and sends watch progress to Jellyfin so you can resume on another device. Don’t share copied stream links or unedited logs; they can contain information that gives someone access to your session.
+Finarchy doesn’t save your password. It remembers your sign-in on this computer and sends watch progress to Jellyfin so you can resume on another device. Keep logs private. Local media URLs can grant temporary access to an image or the current stream on this computer. Jellyfin web links reveal the server address and item ID.
 
 ## Help and contributions
 

@@ -137,7 +137,6 @@ pub fn prepare(
         }
         let url = hls_url(
             &state.config,
-            state.token.as_deref().unwrap_or_default(),
             item_id,
             &source_id,
             &session_id,
@@ -157,9 +156,8 @@ pub fn prepare(
     }
     let session_id = playback::session_id()?;
     let mut url = format!(
-        "{}/Videos/{item_id}/stream?static=true&api_key={}&playSessionId={session_id}",
-        state.config.server,
-        state.token.as_deref().unwrap_or_default()
+        "{}/Videos/{item_id}/stream?static=true&playSessionId={session_id}",
+        state.config.server
     );
     if media::valid_id(&source_id) {
         url.push_str(&format!("&mediaSourceId={source_id}"));
@@ -194,7 +192,6 @@ fn post_info(state: &State, id: &str, body: &Value) -> Result<Value, String> {
 #[allow(clippy::too_many_arguments)]
 fn hls_url(
     config: &crate::Config,
-    token: &str,
     item: &str,
     source: &str,
     session: &str,
@@ -276,8 +273,6 @@ fn hls_url(
     url.query_pairs_mut()
         .clear()
         .extend_pairs(pairs)
-        // Jellyfin 12 HLS endpoints accept ApiKey, not legacy api_key.
-        .append_pair("ApiKey", token)
         .append_pair("StartTimeTicks", "0")
         .append_pair("SubtitleStreamIndex", "-1")
         .append_pair("PlaySessionId", session)
@@ -340,15 +335,11 @@ mod tests {
         for (item, path) in [(compact, dashed), (dashed, compact)] {
             let raw = format!("/videos/{path}/master.m3u8?ApiKey=stale&api_key=also-stale");
             let output = hls_url(
-                &config, "current", item, compact, compact, &raw, 4, 854, 480, 1_500_000,
+                &config, item, compact, compact, &raw, 4, 854, 480, 1_500_000,
             )
             .unwrap();
             assert!(!output.contains("stale"));
             let parsed = ureq::get(&output).request_url().unwrap();
-            assert!(parsed
-                .as_url()
-                .query_pairs()
-                .any(|(k, v)| k == "ApiKey" && v == "current"));
             assert_eq!(
                 parsed
                     .as_url()
@@ -356,7 +347,7 @@ mod tests {
                     .filter(|(k, _)| k.eq_ignore_ascii_case("api_key")
                         || k.eq_ignore_ascii_case("apikey"))
                     .count(),
-                1
+                0
             );
         }
         for raw in [
@@ -368,10 +359,9 @@ mod tests {
             "/Videos/01234567-89ab-cdef-0123-456789abcdee/master.m3u8".into(),
             "/Videos/012345678-9ab-cdef-0123-456789abcdef/master.m3u8".into(),
         ] {
-            assert!(hls_url(
-                &config, "current", compact, compact, compact, &raw, 4, 854, 480, 1_500_000
-            )
-            .is_err());
+            assert!(
+                hls_url(&config, compact, compact, compact, &raw, 4, 854, 480, 1_500_000).is_err()
+            );
         }
         assert!(alternate_guid("abc").is_none());
         assert!(alternate_guid("012345678-9ab-cdef-0123-456789abcdef").is_none());
@@ -390,19 +380,8 @@ mod tests {
             "/jellyfin/Videos/abc/master.m3u8",
             "Videos/abc/master.m3u8",
         ] {
-            let value = hls_url(
-                &config,
-                "test-token",
-                "abc",
-                "abc",
-                "ddd",
-                raw,
-                9,
-                1280,
-                720,
-                4_000_000,
-            )
-            .unwrap();
+            let value =
+                hls_url(&config, "abc", "abc", "ddd", raw, 9, 1280, 720, 4_000_000).unwrap();
             assert!(
                 value.starts_with("https://media.example.invalid/jellyfin/Videos/abc/master.m3u8?")
             );
@@ -427,19 +406,7 @@ mod tests {
             "/Videos/def/master.m3u8",
             "/Videos/abc/master.m3u8#fragment",
         ] {
-            assert!(hls_url(
-                &config,
-                "test-token",
-                "abc",
-                "abc",
-                "ddd",
-                raw,
-                9,
-                1280,
-                720,
-                4_000_000
-            )
-            .is_err());
+            assert!(hls_url(&config, "abc", "abc", "ddd", raw, 9, 1280, 720, 4_000_000).is_err());
         }
     }
 }

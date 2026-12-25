@@ -221,7 +221,7 @@ fn commands(item: &Value, policy: &Value) -> Vec<Value> {
         add("download", "Download");
     }
     if video && !folder && ordinary {
-        add("stream", "Copy Stream URL");
+        add("link", "Copy Jellyfin Link");
     }
     if ordinary && item["CanDelete"] == true {
         add("delete", "Delete media");
@@ -293,9 +293,9 @@ fn request_inner(state: &State, params: &Value, library_images: bool) -> Result<
     let base = format!("/Items/{id}");
     match action.as_str() {
         "info" => crate::details::details(state, params),
-        "stream" => Ok(
-            json!({"url":format!("{}/Videos/{id}/stream?static=true&api_key={token}",state.config.server)}),
-        ),
+        "link" => {
+            Ok(json!({"url":format!("{}/web/index.html#!/details?id={id}",state.config.server)}))
+        }
         "collection.list" | "playlist.list" => {
             let kind = if group == "collection" {
                 "BoxSet"
@@ -375,9 +375,13 @@ fn request_inner(state: &State, params: &Value, library_images: bool) -> Result<
         "images.get" => {
             let response = http_get(&format!("{}{base}/Images", state.config.server), token)?;
             let list = response.as_array().cloned().unwrap_or_default();
-            Ok(json!({"images":list.iter().take(200).map(|v| {
-                let kind=string_of(v,"ImageType");let index=v["ImageIndex"].as_u64().unwrap_or(0);
-                json!({"type":kind,"index":index,"width":v["Width"],"height":v["Height"],"url":format!("{}{base}/Images/{kind}/{index}?maxHeight=360&tag={}&api_key={token}",state.config.server,string_of(v,"ImageTag"))})
+            Ok(json!({"images":list.iter().take(200).filter_map(|v| {
+                let kind=image_type(&json!({"imageType":v["ImageType"]})).ok()?;
+                let index=v["ImageIndex"].as_u64().unwrap_or(0);
+                let tag=string_of(v,"ImageTag");
+                if tag.len()>128 || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'-'|b'_')) {return None}
+                let url=crate::relay::image(state,&format!("{base}/Images/{kind}/{index}?maxHeight=360&tag={tag}"));
+                Some(json!({"type":kind,"index":index,"width":v["Width"],"height":v["Height"],"url":url}))
             }).collect::<Vec<_>>()}))
         }
         "images.search" => {

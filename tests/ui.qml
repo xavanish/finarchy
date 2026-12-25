@@ -668,7 +668,7 @@ ShellRoot {
     property string actionError: ""
     property string notice: ""
     property var mutations: []
-    function loadItemMenu(item,callback) { callback({commands:["collection","playlist","download","stream","delete","metadata","images","subtitles","identify","info","refresh"].map(id=>({id:id,label:id}))},"") }
+    function loadItemMenu(item,callback) { callback({commands:["collection","playlist","download","link","delete","metadata","images","subtitles","identify","info","refresh"].map(id=>({id:id,label:id}))},"") }
     function closeItemAction(){actionMode="";actionItem=null;actionData=({})}
     function beginItemAction(item,mode){
       closeItemAction()

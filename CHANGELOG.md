@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1-stage.1 — Media privacy
+
+- The helper fetches Jellyfin artwork, direct streams and HLS media with header authentication. Players receive local references that expire on account changes or playback stop.
+- **Copy Jellyfin Link** replaces **Copy Stream URL**. The clipboard receives a web link without a session token. The recipient needs access to the server.
+- Local playback supports byte-range seeking and rejects redirects, altered image references and unrelated HLS destinations.
+
 ## 0.4.0 — Discovery & Personalization
 
 Released 24 December 2026. Source installations must rebuild the helper with `make install`.

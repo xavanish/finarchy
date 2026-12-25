@@ -2,8 +2,10 @@
 """Exercise Finarchy against a fake Jellyfin, never touching a real session."""
 import base64
 import http.server
+import http.client
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import struct
@@ -129,6 +131,29 @@ class ProtocolTest(unittest.TestCase):
                         self.send_response(200);self.send_header("Content-Type","image/png");self.end_headers();self.wfile.write(fixture.logo_bytes)
                     return
                 assert self.headers["Authorization"] == 'MediaBrowser Token="test-token"'
+                if self.path.startswith(("/Videos/abc/master.m3u8?", "/Videos/abc/main.m3u8", "/Videos/abc/hls1/main/", "/Videos/abc/stream?", "/Items/abc/Images/Primary?")):
+                    code, kind, body = 200, "video/mp2t", getattr(fixture,"media_bytes",b"fixture")
+                    if "master.m3u8" in self.path:
+                        body = getattr(fixture, "playlist", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nmain.m3u8?ApiKey=test-token\n")
+                    elif "main.m3u8" in self.path:
+                        body = b"#EXTM3U\n#EXTINF:4,\nhls1/main/0.ts?api_key=test-token\n#EXT-X-ENDLIST\n"
+                    elif "/Images/" in self.path:
+                        kind, body = "image/png", fixture.logo_bytes
+                    if getattr(fixture, "redirect_media", False):
+                        self.send_response(302)
+                        self.send_header("Location", "/must-not-follow")
+                        self.end_headers()
+                        return
+                    if self.headers.get("Range") == "bytes=2-4":
+                        code, body = 206, body[2:5]
+                    self.send_response(code)
+                    if code == 206:
+                        self.send_header("Content-Range", "bytes 2-4/7")
+                    self.send_header("Content-Type", kind)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 if self.path.startswith(("/Items/abc/Images/Logo?", "/Items/abc/Images/Thumb?")) and hasattr(fixture, "spotlight"):
                     if getattr(fixture, "redirect_art", False):
                         self.send_response(302)
@@ -592,6 +617,69 @@ class ProtocolTest(unittest.TestCase):
         self.assertFalse(self.offline("list")["items"])
         self.assertIn("error",self.call("offline", dict(action="play",itemId="abc")))
 
+    def local_media(self, url, expected=200, **headers):
+        parsed = urlsplit(url)
+        self.assertEqual((parsed.scheme, parsed.hostname), ("http", "127.0.0.1"))
+        self.assertNotIn("test-token", url)
+        self.assertNotIn("api_key", url.lower())
+        conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+        try:
+            conn.request("GET", parsed.path + ("?" + parsed.query if parsed.query else ""), headers=headers)
+            response = conn.getresponse()
+            self.assertEqual(response.status, expected)
+            if expected == 206:
+                self.assertEqual(response.getheader("Content-Range"), "bytes 2-4/7")
+            return response.read()
+        finally:
+            conn.close()
+
+    def test_relay_scopes_playback_and_artwork(self):
+        image = self.call("details", {"itemId":"abc"})["result"]["images"][-1]
+        self.assertEqual(self.local_media(image), self.logo_bytes)
+        self.local_media(image.replace("/abc/", "/def/"),404)
+        self.local_media(image,404,Host="other.invalid")
+        self.local_media(image,404,Origin="https://other.invalid")
+        play = self.call("play",{"itemId":"abc"})["result"]
+        self.assertNotIn("test-token",json.dumps(play))
+        url = play["url"]
+        self.assertEqual(self.local_media(url,206,Range="bytes=2-4"),b"xtu")
+        self.local_media(url,404,Range="bytes=1-2,4-5")
+        self.local_media(url+"?other",404)
+        self.redirect_media = True
+        self.local_media(url,502)
+        self.assertNotIn("/must-not-follow", self.requests)
+        self.call("stop")
+        self.local_media(url,404)
+        self.call("logout")
+        self.local_media(image,404)
+
+    def test_relay_transcode_children_are_scoped_and_credential_free(self):
+        self.policy.update(EnableVideoPlaybackTranscoding=True,EnableAudioPlaybackTranscoding=True)
+        url=self.call("play",dict(itemId="abc",quality="480p",confirmed=True))["result"]["url"]
+        child=self.local_media(url).decode().splitlines()[-1]
+        self.assertEqual(self.local_media(url).decode().splitlines()[-1],child)
+        segment=self.local_media(child).decode().splitlines()[2]
+        self.assertEqual(self.local_media(segment),b"fixture")
+        self.assertTrue(all("test-token" not in path for path in self.requests))
+        for line in (b"https://example.invalid/main.m3u8",b"/Videos/def/main.m3u8",b'#EXT-X-KEY:METHOD=AES-128,URI="file:///tmp/no"'):
+            self.playlist=b"#EXTM3U\n"+line+b"\n"
+            self.local_media(url,502)
+        self.call("stop")
+        self.local_media(segment,404)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"),"requires FFmpeg")
+    def test_relay_decodes_synthetic_media_through_ffmpeg(self):
+        ffmpeg=["ffmpeg","-nostdin","-loglevel","error"]
+        self.media_bytes=subprocess.check_output(ffmpeg+["-f","lavfi","-i","testsrc2=size=128x72:rate=10",
+            "-t","4","-c:v","mpeg2video","-f","mpegts","pipe:1"],timeout=10)
+        self.policy.update(EnableVideoPlaybackTranscoding=True,EnableAudioPlaybackTranscoding=True)
+        for quality in ("direct","480p"):
+            url=self.call("play",dict(itemId="abc",quality=quality,confirmed=True))["result"]["url"]
+            frames=subprocess.check_output(ffmpeg+["-i",url,"-map","0:v","-f","framemd5","pipe:1"],timeout=15)
+            self.assertEqual(sum(row.startswith(b"0,") for row in frames.splitlines()),40)
+            self.call("stop")
+            self.local_media(url,404)
+
     def test_transcoding_is_explicit_permission_checked_and_zero_origin(self):
         self.assertIn("error",self.call("play",{"itemId":"abc","quality":"720p"}))
         self.assertIn("error",self.call("play",{"itemId":"abc","quality":"720p","confirmed":True}))
@@ -600,7 +688,8 @@ class ProtocolTest(unittest.TestCase):
         p=self.call("play",{"itemId":"abc","quality":"720p","confirmed":True,"startPaused":True,"startVolume":35})["result"]
         self.assertEqual((p["quality"],p["playMethod"],p["positionMs"],p["timelineOriginMs"],p["durationMs"]),("720p","Transcode",20000,0,100000))
         self.assertTrue(p["startPaused"]);self.assertEqual(p["startVolume"],35)
-        query=parse_qs(urlsplit(p["url"]).query)
+        self.local_media(p["url"])
+        query=parse_qs(urlsplit(self.requests[-1]).query)
         self.assertEqual(query["StartTimeTicks"],["0"]);self.assertEqual(query["SubtitleStreamIndex"],["-1"])
         self.assertEqual(query["MaxHeight"],["720"]);self.assertEqual(query["PlaySessionId"],[p["playSessionId"]])
         info=[body for method,path,body in self.writes if path.endswith("/PlaybackInfo")][0]
@@ -656,7 +745,8 @@ class ProtocolTest(unittest.TestCase):
         self.movie["MediaSources"][0]["MediaStreams"].extend([{"Type":"Audio","Index":4,"Language":"eng","Codec":"aac","Channels":2},{"Type":"Audio","Index":9,"Language":"ell","Codec":"dts","Channels":6}])
         p=self.call("play",{"itemId":"abc","quality":"480p","confirmed":True,"audioIndex":4})["result"]
         self.assertEqual(p["selectedAudioIndex"],4)
-        self.assertEqual(parse_qs(urlsplit(p["url"]).query)["AudioStreamIndex"],["4"])
+        self.local_media(p["url"])
+        self.assertEqual(parse_qs(urlsplit(self.requests[-1]).query)["AudioStreamIndex"],["4"])
         sample=dict(action="start",playSessionId=p["playSessionId"],positionMs=42000,durationMs=100000,paused=False,muted=False,volume=35,canSeek=True,subtitleIndex=2,audioIndex=4)
         self.call("playback",sample)
         self.wait_for(lambda:any(path=="/Sessions/Playing" for _,path,_ in self.writes))
@@ -666,7 +756,9 @@ class ProtocolTest(unittest.TestCase):
         self.wait_for(lambda:any(path=="/Sessions/Playing/Stopped" for _,path,_ in self.writes))
         self.assertEqual(self.movie["UserData"]["PlaybackPositionTicks"],450000000)
         self.wait_for(lambda:self.call("status")["result"]["playbackSync"]["pending"]==0)
-        direct=self.call("play",{"itemId":"abc"})["result"];self.assertEqual(direct["playMethod"],"DirectPlay");self.assertIn("static=true",direct["url"])
+        direct=self.call("play",{"itemId":"abc"})["result"];self.assertEqual(direct["playMethod"],"DirectPlay")
+        self.local_media(direct["url"])
+        self.assertIn("static=true", self.requests[-1])
         self.assertEqual(len([p for _,p,_ in self.writes if p.endswith("/PlaybackInfo")]),1)
 
     def series_fixture(self):
@@ -2732,7 +2824,8 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn("error", self.call("library", {"parentId": "aaa&unsafe=1"}))
         playback = self.call("play", {"itemId": "abc", "title": "Movie", "positionTicks": 200000000})["result"]
         self.assertEqual(playback["positionMs"], 20000)
-        self.assertIn(self.address + "/Videos/abc/stream?static=true", playback["url"])
+        self.local_media(playback["url"])
+        self.assertIn("/Videos/abc/stream?static=true", self.requests[-1])
         self.assertEqual(self.call("status")["result"]["playing"]["itemId"], "abc")
         self.assertFalse(self.call("stop")["result"]["playing"])
         self.assertIsNone(self.call("status")["result"]["playing"])
@@ -2811,7 +2904,7 @@ class ProtocolTest(unittest.TestCase):
 
     def test_complete_poster_menu_and_permissions(self):
         commands = self.action("menu")["result"]["commands"]
-        self.assertEqual([v["id"] for v in commands], ["collection", "playlist", "download", "stream", "delete", "metadata", "images", "subtitles", "identify", "info", "refresh"])
+        self.assertEqual([v["id"] for v in commands], ["collection", "playlist", "download", "link", "delete", "metadata", "images", "subtitles", "identify", "info", "refresh"])
         self.assertEqual(self.writes, [])
         self.policy = {"IsAdministrator":False, "EnableContentDownloading":False, "EnableSubtitleManagement":False}
         commands = self.action("menu")["result"]["commands"]
@@ -2848,7 +2941,8 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(result["ProviderIds"]["Tmdb"], "123")
         self.assertNotIn("error", self.action("identify.apply", result=result, confirmed=True))
         self.assertIn("replaceAllImages=false", self.writes[-1][1])
-        self.assertIn("/Videos/abc/stream?static=true", self.action("stream")["result"]["url"])
+        self.assertIn("error", self.action("stream"))
+        self.assertEqual(self.action("link")["result"]["url"], self.address + "/web/index.html#!/details?id=abc")
 
     def test_image_management(self):
         images = self.action("images.get")["result"]["images"]

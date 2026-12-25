@@ -13,7 +13,7 @@ Item {
   readonly property string mode: service ? String(service.actionMode || "") : ""
   readonly property var activeEditor: content.item
   readonly property var entry: service && service.actionItem ? service.actionItem : ({})
-  readonly property var titles: ({collection: qsTr("Add to collection"), playlist: qsTr("Add to playlist"), download: qsTr("Download"), stream: qsTr("Copy Stream URL"), delete: qsTr("Delete media"), metadata: qsTr("Edit metadata"), images: qsTr("Edit images"), subtitles: qsTr("Edit subtitles"), identify: qsTr("Identify"), info: qsTr("Media Info"), refresh: qsTr("Refresh metadata")})
+  readonly property var titles: ({collection: qsTr("Add to collection"), playlist: qsTr("Add to playlist"), download: qsTr("Download"), link: qsTr("Copy Jellyfin Link"), delete: qsTr("Delete media"), metadata: qsTr("Edit metadata"), images: qsTr("Edit images"), subtitles: qsTr("Edit subtitles"), identify: qsTr("Identify"), info: qsTr("Media Info"), refresh: qsTr("Refresh metadata")})
   property var pendingConfirmation: null
   property string confirmationText: ""
   property string confirmationItemId: ""

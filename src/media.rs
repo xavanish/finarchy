@@ -18,7 +18,13 @@ pub fn image_urls(state: &State, item: &Value, landscape: bool) -> Vec<String> {
     let mut images = Vec::new();
     let mut add = |owner: String, kind: &str, tag: String| {
         let own_season_primary = item["Type"] == "Season" && owner == id && kind == "Primary";
-        if !valid_id(&owner) || (tag.is_empty() && !own_season_primary) {
+        if !valid_id(&owner)
+            || (tag.is_empty() && !own_season_primary)
+            || tag.len() > 128
+            || !tag
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
             return;
         }
         let tag_query = if tag.is_empty() {
@@ -26,13 +32,11 @@ pub fn image_urls(state: &State, item: &Value, landscape: bool) -> Vec<String> {
         } else {
             format!("&tag={tag}")
         };
-        let url = format!(
-            "{}/Items/{}/Images/{}?maxWidth=1280&maxHeight=900&quality=90{}&api_key={}",
-            state.config.server,
-            owner,
-            kind,
-            tag_query,
-            state.token.as_deref().unwrap_or_default()
+        let url = crate::relay::image(
+            state,
+            &format!(
+                "/Items/{owner}/Images/{kind}?maxWidth=1280&maxHeight=900&quality=90{tag_query}"
+            ),
         );
         if !images.contains(&url) {
             images.push(url);
@@ -86,11 +90,9 @@ pub fn image_urls(state: &State, item: &Value, landscape: bool) -> Vec<String> {
     // Some older servers omit image tags in list responses. Let the image loader
     // try the endpoint, then fall through instead of leaving a broken image.
     if valid_id(&id) && item["Type"] != "Season" {
-        images.push(format!(
-            "{}/Items/{}/Images/Primary?maxHeight=900&quality=90&api_key={}",
-            state.config.server,
-            id,
-            state.token.as_deref().unwrap_or_default()
+        images.push(crate::relay::image(
+            state,
+            &format!("/Items/{id}/Images/Primary?maxHeight=900&quality=90"),
         ));
     }
     images
@@ -274,6 +276,7 @@ mod tests {
         let state = State {
             config: Config {
                 server: "http://test".into(),
+                user_id: "abc".into(),
                 ..Config::default()
             },
             token: Some("test".into()),
@@ -284,6 +287,7 @@ mod tests {
             temporary_reporters: Vec::new(),
             active_downloads: std::sync::Arc::default(),
         };
+        crate::relay::update(&state);
         let episode = json!({"Id":"aaa", "Type":"Episode", "SeriesId":"bbb", "SeriesPrimaryImageTag":"poster", "ImageTags":{"Primary":"still"}, "ParentThumbItemId":"bbb", "ParentThumbImageTag":"thumb"});
         assert!(image_urls(&state, &episode, false)[0].contains("/bbb/Images/Primary"));
         assert!(image_urls(&state, &episode, true)[0].contains("/bbb/Images/Thumb"));

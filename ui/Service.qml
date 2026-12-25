@@ -1358,10 +1358,10 @@ Item {
     root.actionItem = item
     root.actionMode = action
     root.notice = ""
-    if (action === "stream") {
-      actionRequest("stream", {}, function(result) {
+    if (action === "link") {
+      actionRequest("link", {}, function(result) {
         Quickshell.clipboardText = result.url
-        root.notice = "Stream URL copied. It contains your session token; share it only with trusted people."
+        root.notice = qsTr("Jellyfin link copied. Opening it requires access to this server.")
         closeItemAction()
       })
     } else if (["collection", "playlist"].indexOf(action) !== -1) actionRequest(action + ".list", {})

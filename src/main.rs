@@ -29,6 +29,7 @@ mod policy;
 mod preferences;
 mod profile;
 mod recommendations;
+mod relay;
 mod servers;
 mod spotlight;
 mod streaming;
@@ -1117,6 +1118,7 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
     }
     let token = state.token.as_deref().unwrap_or_default().to_string();
     let stream = streaming::prepare(state, &item_id, source, &streams, params, &user)?;
+    let route = relay::prepare(state, stream.url)?;
 
     stop(state);
 
@@ -1131,7 +1133,7 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
         stream.transcoded,
     )?;
     // A transcode is negotiated only by an explicit quality choice.
-    let url = stream.url;
+    let url = relay::activate(route);
     state.playing = Some(Playing {
         offline: false,
         item_id: item_id.clone(),
@@ -1239,6 +1241,7 @@ fn stop_request(state: &mut State, params: &Value) -> Result<Value, String> {
     };
     let mut saved = Ok(());
     if let Some(playing) = state.playing.take() {
+        relay::stop();
         if playing.offline {
             if let Some(sample) = sample {
                 saved = offline::checkpoint(state, &playing, &sample, params["ended"] == true);
@@ -1281,6 +1284,7 @@ fn main() {
         active_downloads: Arc::default(),
     };
 
+    relay::update(&state);
     // The UI asks for status first; nothing else is needed at startup.
     let mut together = syncplay::Room::default();
     let offline = offline::Library::default();
@@ -1438,6 +1442,7 @@ fn main() {
             other => Err(format!("unknown method: {other}")),
         };
 
+        relay::update(&state);
         together.check_account(&state);
         match outcome {
             Ok(result) => reply(&id, result),

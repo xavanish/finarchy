@@ -774,7 +774,7 @@ the item's capabilities, matching Jellyfin's menu:
 
 - Add to collection or playlist (existing destination or create new)
 - Download the original file through a native save dialog
-- Copy Stream URL (the URL contains your session token; share only with trusted people)
+- Copy Jellyfin Link (opens the title in Jellyfin Web; requires the recipient’s own access and reveals the server address and item ID)
 - Delete media, with a separate permanent-deletion confirmation
 - Edit metadata (common fields plus an advanced JSON editor for provider IDs,
   cast/crew, studios, locks, and the other editable metadata fields)

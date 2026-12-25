@@ -338,15 +338,15 @@ class Discovery(unittest.TestCase):
         self.servers[0].items=[episode]
         item=self.rpc("inbox",action="refresh")["items"][0]
         self.assertIn("/Items/"+episode["SeriesId"]+"/Images/Primary?",item["images"][0])
-        self.assertIn("tag=series-poster",item["images"][0]);self.assertIn("api_key=token-0",item["image"])
+        self.assertIn("tag=series-poster",item["images"][0]);self.assertNotIn("token-0",str(item))
         path=next((self.root/"data/finarchy").glob("inbox-*.json"));stored=path.read_text()
         for secret in ["token-0",self.url(0),"api_key=","/Images/"]:self.assertNotIn(secret,stored)
         self.assertEqual(json.loads(stored)["items"][0]["artwork"]["SeriesId"],episode["SeriesId"])
         self.servers[0].token="rotated-token";self.login(0)
         image=self.rpc("inbox")["items"][0]["image"]
-        self.assertIn("api_key=rotated-token",image);self.assertNotIn("api_key=token-0",image)
+        self.assertNotEqual(image,item["image"]);self.assertNotIn("rotated-token",image)
         self.rpc("inbox",action="readAll");self.shutdown();self.start()
-        self.assertIn("api_key=rotated-token",self.rpc("inbox")["items"][0]["image"])
+        self.assertNotIn("rotated-token",self.rpc("inbox")["items"][0]["image"])
         legacy=json.loads(path.read_text());legacy["items"][0].pop("artwork");path.write_text(json.dumps(legacy));before=path.read_bytes()
         image=self.rpc("inbox")["items"][0]["image"]
         self.assertIn("/Items/"+episode["Id"]+"/Images/Primary?",image);self.assertEqual(path.read_bytes(),before)

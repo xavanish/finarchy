@@ -135,7 +135,10 @@ Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
   `expectedSeriesId` rechecks that a target selected by episode navigation still
   belongs to the same show before starting playback.
   Resume position is freshly read from Jellyfin. Series/season IDs are resolved to
-  a playable episode. Returns native playback data/stream URL; never launches mpv.
+  a playable episode. Online playback returns a temporary loopback URL scoped
+  to this playback. Stop invalidates it. Offline playback uses a local file.
+  Jellyfin artwork references are signed for one exact path and account.
+  Treat both kinds of local reference as sensitive; never persist or log them.
 - `nextup`: read-only `itemId` for the current episode; returns the next accessible
   same-series episode or null. It never starts playback.
 - `episodeNeighbors`: read-only `playSessionId` for the active episode. Returns
@@ -147,7 +150,7 @@ Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
   subsequent playback on final-save acknowledgment.
 - `subtitle`: active `itemId` and track `index`; returns bounded, plain-text cues.
 - `userData`: `itemId`, `kind` (`favorite` or `played`), and boolean `enabled`.
-- `itemAction`: `itemId` and `action` (`menu`, `info`, `stream`, `collection.list`,
+- `itemAction`: `itemId` and `action` (`menu`, `info`, `link`, `collection.list`,
   `collection.add`, `playlist.list`, `playlist.add`, `metadata.get`, `metadata.save`,
   `images.get/search/set/upload/delete/reorder`, `subtitles.get/search/download/upload/delete`,
   `identify.search/apply`, `refresh`, `delete`, or `download`). Mutations require
