@@ -1,6 +1,6 @@
-# Finarchy `0.4.1-stage.1`
+# Media privacy and playback compatibility in Finarchy 0.4.1
 
-Use the matching staging helper. In a source checkout run `make install`
+Use the matching 0.4.1 helper. In a source checkout run `make install`
 before enabling the plugin. A local `bin/finarchy` overrides the bundle.
 
 The helper listens on a random IPv4 loopback port. It authenticates to

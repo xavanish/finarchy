@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.4.1-stage.1 — Media privacy
+## 0.4.1 — Media privacy
+
+26 December 2026. Rebuild local helper overrides with `make install` before restarting the shell.
 
 - The helper fetches Jellyfin artwork, direct streams and HLS media with header authentication. Players receive local references that expire on account changes or playback stop.
 - **Copy Jellyfin Link** replaces **Copy Stream URL**. The clipboard receives a web link without a session token. The recipient needs access to the server.
