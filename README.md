@@ -8,7 +8,7 @@ Finarchy keeps Jellyfin credentials out of player and library artwork URLs. **Co
 
 ![Spotlight featuring The Last Horizon above Continue watching and My libraries](docs/screenshots/home.webp)
 
-Build this stage with `make install` before restarting the shell. Open **Settings → Home** to arrange Recently Released, Rediscover and Continue a Series, or turn off personalized Spotlight picks.
+This branch includes the [staging helper](prebuilt/README.md) for Linux x86‑64. Open **Settings → Home** to arrange Recently Released, Rediscover and Continue a Series, or turn off personalized Spotlight picks.
 
 ## What’s new in 0.5.0
 
