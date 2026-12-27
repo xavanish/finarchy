@@ -49,7 +49,15 @@ Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
   from the current user's `/Shows/NextUp` endpoint. The request disables resumable
   and rewatching entries; invalid, played, partially played and duplicate-series
   results are omitted. Next Up endpoint failure is reported separately in
-  `nextUpError`, preserving the rest of Home.
+  `nextUpError`, preserving the rest of Home. `newEpisode` marks recent
+  premieres or additions in that list. Continue watching sorts each page by
+  unfinished status and last play time without exposing the timestamp.
+- `recommendations`: uses the signed-in account and local row preferences.
+  Returns `favorites`, `unwatched`, `released`, `rediscover`, `recommended`
+  and `because` previews plus `becauseTitle`, optional `recommendationNote`
+  and per-row `errors`. Disabled categories skip their queries. The Home
+  editor accepts a complete eleven-row order and preserves older eight-row
+  layouts. See [Personalized Home](user-guide.md#personalized-home) for date windows and visibility.
 
 - `branding`: read-only signed-in server name and optional bounded inline PNG logo.
   It uses only public endpoints without forwarding the saved authentication token;

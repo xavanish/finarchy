@@ -46,8 +46,15 @@ ShellRoot {
          && resume.params.positionTicks===undefined,"Resume asks for fresh playback rather than sending the cached position")
       var first=test.find(home,"finarchyHomeCategory_favorites")
       var categories=first.parent.children.filter(child=>String(child.objectName).indexOf("finarchyHomeCategory_")===0)
-      test.verify(categories.map(child=>child.modelData).join(",")===order.join(","),"all Home categories follow the saved order")
-      state.clientSettings=Object.assign({},state.clientSettings,{showFavorites:false,showNextUp:false})
+      test.verify(categories.map(child=>child.modelData).join(",")===order.concat(["newEpisodes","released","rediscover"]).join(","),"all Home categories follow the saved order")
+      var pick=Object.assign({},movie,{id:"abc",landscapeImages:["/Images/Backdrop?tag=x"]})
+      state.nextUpHomeItems=[Object.assign({},episode,{id:"next",positionTicks:0,newEpisode:true}),episode]
+      state.homeSuggestions={recommended:[pick],released:[movie],rediscover:[movie],errors:{}}
+      state.clientSettings=Object.assign({},state.clientSettings,{smartSpotlight:true})
+      test.verify(home.featured.length===1 && home.featured[0].title.id==="abc" && !home.featured[0].title.landscapeImages,"Spotlight uses sanitized suggested titles")
+      test.verify(home.entries("newEpisodes").length===1 && home.categoryShown("released") && home.categoryShown("rediscover"),"new categories include only qualifying episodes")
+      state.clientSettings=Object.assign({},state.clientSettings,{showRecommended:false,showReleased:false,showFavorites:false,showNextUp:false})
+      test.verify(!home.featured.length && !home.categoryShown("released") && home.categoryShown("newEpisodes"),"hidden suggestions leave Spotlight and episode visibility is independent")
        test.verify(!first.visible&&!test.find(home,"finarchyHomeCategory_nextUp").visible,"each row can be hidden without disturbing the order")
        state.clientSettings=Object.assign({},state.clientSettings,{showContinue:false})
        test.verify(!test.find(continueRow,"finarchyResumeCard").visible,"hiding Continue Watching also hides the Resume card")
@@ -71,7 +78,7 @@ ShellRoot {
       test.verify(profilePage.confirms===1,"profile reorder uses explicit save confirmation")
       preferences.submit()
       var save=state.calls.slice(-1)[0]
-      test.verify(save.method==="profile"&&save.params.action==="client.save"&&save.params.changes.homeOrder.length===8&&save.params.expected.homeOrder.length===0,"confirmed save carries full order and expected per-account settings")
+      test.verify(save.method==="profile"&&save.params.action==="client.save"&&save.params.changes.homeOrder.length===11&&save.params.expected.homeOrder.length===0,"confirmed save carries full order and expected per-account settings")
       preferences.discard()
       test.verify(!preferences.dirty&&editor.rows.join(",")===HomeLayout.keys.join(","),"discard restores the previous order")
       state.refreshSuggestions()

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0-stage.1 — Smarter Home
+
+- Prioritize unfinished titles, blend recommendations across recent watches and personalize Spotlight.
+- Add independently configurable Continue a Series, Recently Released and Rediscover rows.
+
 ## 0.5.0 — Intelligent playback, cinematic details & performance
 
 - Remember audio, text subtitle size and delay per movie or episode. Add series-specific intro and credits controls and playback diagnostics.

@@ -210,6 +210,8 @@ ShellRoot {
           harness.step=101
         }else if(harness.step===101 && !harness.player.reconnecting){
           harness.verify(harness.player.directPosition>750 && harness.serial===3 && harness.player.reopenAttempted,"reopened HLS advances within original session")
+          // Qt.quit is asynchronous; stop ticking before stop unloads the player.
+          stop()
           fixture.stop({failed:true})
           console.log("FINARCHY_STREAMING_CHECK_DONE checks="+harness.checks+" failures="+harness.failures)
           Qt.quit()

@@ -21,6 +21,7 @@ Item {
     if(key==="libraries")return service.sections
     if(key==="continue")return service.continueItems
     if(key==="nextUp")return service.nextUpHomeItems
+    if(key==="newEpisodes")return (service.nextUpHomeItems || []).filter(item=>item.newEpisode && !item.played && !item.positionTicks)
     return suggestions[key] || []
   }
   function categoryError(key) {
@@ -34,12 +35,23 @@ Item {
     if(key==="recent")return service.sections.some(section=>section.recentlyAdded!==false)
     return entries(key).length>0 || categoryError(key)!=="" || categoryNote(key)!==""
   }
-  readonly property bool extraRowsShown: ["recommended","because","favorites","unwatched"].some(key=>categoryShown(key))
+  readonly property bool extraRowsShown: HomeLayout.keys.slice(3).filter(key=>key!=="recent").some(key=>categoryShown(key))
   // Sample the grouped previews round-robin so one large library cannot
   // crowd out all the others. Never initiate paging to populate Spotlight.
   readonly property var featured: {
     if (preferences.showRecent === false || !service.showSpotlight || !service.configured) return []
     var libraries = service.sections.filter(section => section.recentlyAdded !== false && section.items)
+    // Use at most two visible suggestion sources, with no extra discovery calls.
+    if (preferences.smartSpotlight === true) {
+      var personal = []
+      for (var source of ["recommended", "because"]) {
+        if (preferences[HomeLayout.flags[source]] === false) continue
+        var candidate = entries(source).find(entry => !entry.played && !entry.positionTicks &&
+          (entry.landscapeImages || []).some(url => /\/Images\/(Backdrop|Thumb)\?/i.test(url)))
+        if (candidate) personal.push(candidate)
+      }
+      if (personal.length) libraries.unshift({items:personal})
+    }
     var seen = new Set(), picks = []
     for (var i = 0; i < 12 && picks.length < 6; ++i) {
       for (var section of libraries) {
@@ -226,7 +238,7 @@ Item {
         color: Commons.Color.urgent
       }
       Repeater {
-        model: root.customLayout ? HomeLayout.order(root.preferences) : ["recommended","because","favorites","unwatched","recent"]
+        model: root.customLayout ? HomeLayout.order(root.preferences) : HomeLayout.keys.slice(3)
         Column {
           id:category
           required property string modelData
@@ -246,7 +258,7 @@ Item {
             entries:visible?root.entries(category.modelData):[]
             libraries:category.modelData==="libraries"
             showResume:category.modelData==="continue"
-            landscape:["continue","nextUp"].indexOf(category.modelData)!==-1
+            landscape:["continue","nextUp","newEpisodes"].indexOf(category.modelData)!==-1
             onSelected:entry=>category.modelData==="libraries"?root.service.browse(entry,false):root.service.inspect(entry)
           }
           Repeater {

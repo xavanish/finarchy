@@ -19,6 +19,7 @@ pub fn defaults() -> Value {
         "showContinue":true,"showRecent":true,"continueFirst":false,
         "showNextUp":true,"showRecommended":true,"showBecause":true,
         "showFavorites":true,"showUnwatched":true,"homeOrder":[],
+        "showNewEpisodes":true,"showReleased":true,"showRediscover":true,"smartSpotlight":true,
         "defaultVolume":80,"videoFit":"Fit","subtitleSize":24,
         "autoSubtitles":false,"subtitleLanguages":"ell, eng","externalFirst":true,
         "subtitleColor":"White","subtitleBackground":"Dim","subtitleBold":true,
@@ -51,7 +52,8 @@ fn valid(key: &str, value: &Value) -> bool {
         "seekBack" | "seekForward" => value.as_u64().is_some_and(|n| (1..=120).contains(&n)),
         "showYears" | "showLibraries" | "showContinue" | "showRecent" | "continueFirst"
         | "subtitleBold" | "wheelVolume" | "clickPause" | "autoplayNext" => value.is_boolean(),
-        "showNextUp" | "showRecommended" | "showBecause" | "showFavorites" | "showUnwatched" => {
+        "showNewEpisodes" | "showReleased" | "showRediscover" | "smartSpotlight" | "showNextUp"
+        | "showRecommended" | "showBecause" | "showFavorites" | "showUnwatched" => {
             value.is_boolean()
         }
         "homeOrder" => value.as_array().is_some_and(|rows| {
@@ -64,7 +66,16 @@ fn valid(key: &str, value: &Value) -> bool {
                 "favorites",
                 "unwatched",
                 "recent",
+                "newEpisodes",
+                "released",
+                "rediscover",
             ];
+            // Preserve the eight-row format until the user actually reorders Home.
+            let keys = if rows.len() == 8 {
+                &keys[..8]
+            } else {
+                &keys[..]
+            };
             rows.is_empty()
                 || (rows.len() == keys.len()
                     && keys
@@ -92,6 +103,10 @@ pub fn fields() -> Value {
         {"key":"showRecent","kind":"boolean","section":5,"label":"Show Recently added"},
         {"key":"continueFirst","kind":"boolean","section":5,"label":"Place Continue watching before My libraries","help":"Compatibility shortcut, used until you save a custom row order with Move up / Move down below."},
         {"key":"showNextUp","kind":"boolean","section":5,"label":"Show Next Up"},
+        {"key":"showNewEpisodes","kind":"boolean","section":5,"label":"Show Continue a Series · new episodes in the last 30 days"},
+        {"key":"showReleased","kind":"boolean","section":5,"label":"Show Recently Released · last 90 days"},
+        {"key":"showRediscover","kind":"boolean","section":5,"label":"Show Rediscover · last watched at least 180 days ago"},
+        {"key":"smartSpotlight","kind":"boolean","section":5,"label":"Include suggested titles in Spotlight"},
         {"key":"showRecommended","kind":"boolean","section":5,"label":"Show Recommended for you"},
         {"key":"showBecause","kind":"boolean","section":5,"label":"Show Because you watched…"},
         {"key":"showFavorites","kind":"boolean","section":5,"label":"Show Your favorites"},
@@ -320,7 +335,7 @@ mod tests {
         assert!(merge(&saved, &args).is_err());
         assert_ne!(scope("server-a", "user"), scope("server-b", "user"));
         assert_ne!(scope("server-a", "user"), scope("server-a", "other"));
-        assert_eq!(fields().as_array().unwrap().len(), 35);
+        assert_eq!(fields().as_array().unwrap().len(), 39);
         assert_eq!(defaults()["autoplayNext"], true);
     }
     #[test]

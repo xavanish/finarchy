@@ -320,7 +320,7 @@ Item {
   property bool userDataLoading: false
   property int _userDataGeneration: 0
   property int selectedSubtitle: -1
-  property var homeSuggestions: ({recommended:[],because:[],favorites:[],unwatched:[],errors:{}})
+  property var homeSuggestions: ({recommended:[],because:[],favorites:[],unwatched:[],released:[],rediscover:[],errors:{}})
   property bool suggestionsBusy: false
   property int _suggestionsGeneration: 0
   property var actionItem: null
@@ -1215,7 +1215,7 @@ Item {
   function resetSuggestions() {
     root._suggestionsGeneration++
     root.suggestionsBusy=false
-    root.homeSuggestions={recommended:[],because:[],favorites:[],unwatched:[],errors:{}}
+    root.homeSuggestions={recommended:[],because:[],favorites:[],unwatched:[],released:[],rediscover:[],errors:{}}
   }
   function refreshSuggestions() {
     resetSuggestions()
@@ -1225,8 +1225,8 @@ Item {
     call("recommendations",{},function(result,error){
       if(generation!==root._suggestionsGeneration || !root.configured || server!==root.server || user!==root.userId || connection!==root.temporaryConnectionId)return
       root.suggestionsBusy=false
-      if(error){root.homeSuggestions={recommended:[],because:[],favorites:[],unwatched:[],errors:{recommended:qsTr("Suggestions could not be loaded. Refresh Home to try again.")}};return}
-      root.homeSuggestions=result || {recommended:[],because:[],favorites:[],unwatched:[],errors:{}}
+      if(error){root.homeSuggestions={recommended:[],because:[],favorites:[],unwatched:[],released:[],rediscover:[],errors:{recommended:qsTr("Suggestions could not be loaded. Refresh Home to try again.")}};return}
+      root.homeSuggestions=result || {recommended:[],because:[],favorites:[],unwatched:[],released:[],rediscover:[],errors:{}}
     })
   }
 
@@ -1446,6 +1446,8 @@ Item {
       ;["recommended","because","unwatched"].forEach(function(key){
         suggestions[key]=(suggestions[key]||[]).map(update).filter(item=>item.played!==true)
       })
+      suggestions.released=(suggestions.released||[]).map(update)
+      suggestions.rediscover=(suggestions.rediscover||[]).map(update).filter(item=>item.played && !item.positionTicks)
       suggestions.favorites=(suggestions.favorites||[]).map(update).filter(item=>item.favorite===true)
       root.homeSuggestions=suggestions
       root.detailHistory = root.detailHistory.map(update)
@@ -1771,7 +1773,7 @@ Item {
     var matches=function(item){return item && item.id===itemId}
     var contains=function(item){return matches(item) || (item?.children || []).some(matches)}
     if(contains(root.detail) || root.detailHistory.some(contains) || root.sections.some(s=>(s.items || []).some(matches))
-        || root.searchItems.some(matches) || ["favorites","recommended","because","unwatched"].some(k=>(root.homeSuggestions[k] || []).some(matches))) {
+        || root.searchItems.some(matches) || ["favorites","recommended","because","unwatched","released","rediscover"].some(k=>(root.homeSuggestions[k] || []).some(matches))) {
       var generation=root._detailGeneration, scope=root.browsingScope, seq=root._priorityGeneration
       call("details",detailsParams(itemId),function(result,error) {
         if(error || !result || result.id!==itemId || scope!==root.browsingScope || seq!==root._priorityGeneration)return
@@ -1788,9 +1790,9 @@ Item {
         if(root.sections.some(s=>(s.items || []).some(matches)))root.sections=root.sections.map(s=>
           (s.items || []).some(matches) ? Object.assign({},s,{items:s.items.map(patch)}) : s)
         var suggestions=Object.assign({},root.homeSuggestions)
-        for(var key of ["favorites","recommended","because","unwatched"])
+        for(var key of ["favorites","recommended","because","unwatched","released","rediscover"])
           if((suggestions[key] || []).some(matches))suggestions[key]=suggestions[key].map(patch)
-            .filter(i=>key==="favorites" || !i.played)
+            .filter(i=>key==="rediscover" ? !matches(i) : key==="favorites" || key==="released" || !i.played)
         root.homeSuggestions=suggestions
       })
     }

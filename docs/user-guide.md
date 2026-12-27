@@ -6,8 +6,10 @@
 
 ### Personalized Home
 
-**Spotlight** features up to six recently added movies and series with
-landscape artwork, alternating between libraries. Use **‹** / **›** to
+**Spotlight** features up to six movies and series with landscape artwork.
+It mixes recently added titles across libraries with up to two suggestions
+from visible recommendation rows. Turn off **Include suggested titles in
+Spotlight** under **Settings → Home** to show recent additions only. Use **‹** / **›** to
 browse, **Play** or **Resume** to watch, or **Details** to inspect a title.
 **Trailer ↗** opens a Jellyfin-provided web link only when you click it.
 On narrow windows, look for the trailer in Details.
@@ -37,6 +39,13 @@ Next Up and Recently added. Recommendations use up to two recently watched
 titles and Jellyfin's similar-title results, exclude watched or duplicate
 suggestions, and use only the signed-in account's accessible library.
 No viewing history is sent to an external AI service.
+
+**Continue a Series** highlights episodes added or premiered in the past
+30 days from the first page of Next Up. **Recently Released** uses premiere
+dates from the past 90 days. **Rediscover** offers completed movies and
+series last watched at least 180 days ago. These rows appear when eligible
+titles have dates. Continue watching sorts unfinished videos first within
+each page, starting with the most recently played.
 
 In **Profile → Home**, use the switches to enable rows and **Move up / Move
 down** to arrange them, then save. Order and visibility belong to this

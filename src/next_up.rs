@@ -97,7 +97,7 @@ pub fn home_items(state: &State, start: u64, limit: u64) -> Result<(Vec<Value>, 
         return Err("Not signed in.".into());
     }
     let limit = limit.clamp(1, 48);
-    let fields = "PrimaryImageAspectRatio";
+    let fields = "PrimaryImageAspectRatio,DateCreated";
     let url = format!(
         "{}/Shows/NextUp?userId={}&startIndex={start}&limit={limit}&enableResumable=false&enableRewatching=false&enableUserData=true&enableImages=true&Fields={fields}&ImageTypeLimit=1&EnableImageTypes=Primary,Thumb,Backdrop",
         state.config.server, state.config.user_id
@@ -128,7 +128,9 @@ pub fn home_items(state: &State, start: u64, limit: u64) -> Result<(Vec<Value>, 
             continue;
         }
         series_seen.push(series);
-        items.push(present_item(state, item));
+        let mut card = present_item(state, item);
+        card["newEpisode"] = json!(crate::recommendations::new_episode(item));
+        items.push(card);
     }
     Ok((items, rows.len()))
 }

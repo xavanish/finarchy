@@ -718,11 +718,29 @@ fn resume_items(state: &State, start: u64, limit: u64) -> Result<Vec<Value>, Str
         state.config.server, state.config.user_id, limit, fields
     );
     let response = http_get(&url, token)?;
-    Ok(response
-        .get("Items")
-        .and_then(Value::as_array)
-        .map(|list| list.iter().map(|item| present_item(state, item)).collect())
-        .unwrap_or_default())
+    let mut rows: Vec<_> = response["Items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(limit as usize)
+        .collect();
+    // Stable within a server page: keep raw offsets and preserve undated ties.
+    rows.sort_by_cached_key(|item| {
+        let data = &item["UserData"];
+        let pos = data["PlaybackPositionTicks"].as_u64().unwrap_or_default();
+        let unfinished = pos > 0
+            && item["RunTimeTicks"]
+                .as_u64()
+                .is_none_or(|end| end == 0 || pos < end);
+        std::cmp::Reverse((
+            unfinished,
+            recommendations::timestamp(&data["LastPlayedDate"]),
+        ))
+    });
+    Ok(rows
+        .into_iter()
+        .map(|item| present_item(state, item))
+        .collect())
 }
 
 fn continue_watching(state: &State, params: &Value) -> Result<Value, String> {

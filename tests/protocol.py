@@ -197,10 +197,14 @@ class ProtocolTest(unittest.TestCase):
                     start, limit = int(query["StartIndex"][0]), int(query["Limit"][0])
                     self.json_response({"Items": fixture.row_catalog[start:start + limit]})
                     return
+                if hasattr(fixture,"resume_rows") and self.path.startswith("/Users/abcdef/Items/Resume?"):
+                    self.json_response({"Items":fixture.resume_rows});return
                 if hasattr(fixture,"home_discovery"):
                     parsed=urlsplit(self.path);query=parse_qs(parsed.query)
                     if parsed.path=="/Users/abcdef/Items" and "ParentId" not in query:
                         key="watched" if query.get("IsPlayed")==["true"] else "favorites" if query.get("Filters")==["IsFavorite"] else "unwatched"
+                        if query.get("SortBy")==["PremiereDate"]: key="released"
+                        if key=="watched" and query.get("SortOrder")==["Ascending"]: key="rediscover"
                         self.json_response({"Items":fixture.home_discovery.get(key,[])});return
                     if parsed.path.endswith("/Similar"):
                         if getattr(fixture,"similar_failure",False):
@@ -1539,6 +1543,43 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual([item["id"] for item in page["items"]], [expected])
         self.assertFalse(self.writes)
 
+    def test_home_smart_dates_and_priority(self):
+        def date(days):
+            return time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(time.time()-86400*days))
+        def movie(id,days,pos=0):
+            return {**self.movie,"Id":id,"PremiereDate":date(days),"RunTimeTicks":10000,
+                    "UserData":{"Played":True,"LastPlayedDate":date(days),"PlaybackPositionTicks":pos}}
+        self.resume_rows=[movie("aaa",1),movie("bbb",12,50),movie("ccc",2,80)]
+        self.home_nextup_items=[{**movie(id,days),"Type":"Episode","SeriesId":id+"1","UserData":{"Played":False}}
+                                for id,days in [("abc",5),("def",50),("bbb",-1)]]
+        home=self.call("home",{"priorityOnly":True})["result"]
+        self.assertEqual([x["id"] for x in home["continue"]],["ccc","bbb","aaa"])
+        self.assertEqual([x["newEpisode"] for x in home["nextUp"]],[True,False,False])
+        rows=[movie("abc",200),movie("def",30),movie("aaa",-1),movie("bbb",181,50),movie("def",30),
+              {**movie("ccc",1),"PremiereDate":"bad","UserData":{"Played":True}}]
+        self.home_discovery={"released":rows,"rediscover":rows}
+        result=self.call("recommendations")["result"]
+        self.assertEqual([i["id"] for i in result["released"]],["def"])
+        self.assertEqual([i["id"] for i in result["rediscover"]],["abc"])
+        self.assertNotIn("LastPlayedDate",json.dumps(result))
+        self.assertFalse(self.writes)
+
+    def test_home_smart_seeds_and_layout(self):
+        def movie(i,played=False):
+            return {**self.movie,"Id":f"{i:03x}","Name":str(i),"UserData":{"Played":played}}
+        self.home_discovery={"watched":[movie(1,True),movie(1,True),movie(2,True)],
+            "001":[movie(i) for i in range(10,32)],"002":[movie(10),movie(42)]}
+        rows=self.call("recommendations")["result"]
+        self.assertEqual([x["name"] for x in rows["recommended"][:2]],["16","42"])
+        self.home_discovery["001"]=[]
+        self.assertEqual(self.call("recommendations")["result"]["becauseTitle"],"2")
+        order="released libraries continue nextUp recommended because favorites unwatched recent rediscover newEpisodes".split()
+        settings=self.native_settings_save({"homeOrder":order,"smartSpotlight":False})["result"]["clientSettings"]
+        self.assertEqual(settings["homeOrder"],order)
+        self.assertFalse(settings["smartSpotlight"])
+        self.assertIn("error",self.native_settings_save({"homeOrder":order[:-1]+["released"]}))
+        self.assertFalse(self.writes)
+
     def test_home_discovery_is_account_scoped_unwatched_and_deduplicated(self):
         def movie(number,played=False,favorite=False):
             return {**self.movie,"Id":format(number,"032x"),"Name":f"Movie {number}","UserData":{"Played":played,"IsFavorite":favorite}}
@@ -1565,7 +1606,7 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(result["because"],[]);self.assertEqual(result["recommended"],[])
         self.assertIn("Watch",result["recommendationNote"])
         self.assertFalse(any("/Similar" in p for p in self.requests))
-        self.native_settings_save({"showFavorites":False,"showUnwatched":False,"showRecommended":False,"showBecause":False})
+        self.native_settings_save({"showFavorites":False,"showUnwatched":False,"showRecommended":False,"showBecause":False,"showReleased":False,"showRediscover":False})
         self.requests.clear()
         self.assertEqual(self.call("recommendations")["result"]["favorites"],[])
         self.assertFalse(self.requests)
@@ -2480,7 +2521,7 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(query["enableResumable"],["false"])
         self.assertEqual(query["enableRewatching"],["false"])
         self.assertEqual(query["enableUserData"],["true"])
-        self.assertEqual(query["Fields"],["PrimaryImageAspectRatio"])
+        self.assertEqual(query["Fields"],["PrimaryImageAspectRatio,DateCreated"])
         self.assertNotIn("disableFirstEpisode",query)
         self.assertFalse(self.writes,"Home Next Up is read-only")
 
@@ -2595,7 +2636,7 @@ class ProtocolTest(unittest.TestCase):
         self.prepare_stored_preferences()
         p=self.call("profile",{"action":"get"})["result"]
         self.assertEqual(p["clientSettings"]["defaultVolume"],80)
-        self.assertEqual(len(p["clientSettingsFields"]),35)
+        self.assertEqual(len(p["clientSettingsFields"]),39)
         self.assertTrue(p["clientSettings"]["autoplayNext"])
         self.assertEqual({f["section"] for f in p["clientSettingsFields"]},{4,5,6,7,8,9})
         self.assertEqual(self.call("status")["result"]["clientSettings"],p["clientSettings"])
