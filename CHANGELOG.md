@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2 — Download storage protection
+
+- Limit each offline video and original-file download to 32 GiB. Check the destination filesystem before and during writes to keep 2 GiB available to the user.
+- Stop if space cannot be verified or falls below the reserve. Discard incomplete transfers and preserve existing files.
+
 ## 0.4.1 — Media privacy
 
 26 December 2026. Rebuild local helper overrides with `make install` before restarting the shell.

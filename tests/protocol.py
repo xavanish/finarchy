@@ -283,7 +283,8 @@ class ProtocolTest(unittest.TestCase):
                     if hasattr(fixture, "download_release"):
                         fixture.download_release.wait(5)
                     self.send_response(200)
-                    self.send_header("Content-Length", "16")
+                    if not getattr(fixture,"omit_download_length",False):
+                        self.send_header("Content-Length",str(getattr(fixture,"download_length",16)))
                     self.end_headers()
                     self.wfile.write(b"short" if getattr(fixture, "truncated", False) else b"mock movie bytes")
                     return
@@ -587,6 +588,22 @@ class ProtocolTest(unittest.TestCase):
             self.assertFalse(self.offline("list")["items"][0]["pending"])
         self.assertEqual(self.movie["UserData"]["PlayCount"], 1)
         self.assertTrue(self.movie["UserData"]["Played"])
+
+    def test_offline_download_rejects_oversized_header_and_metadata(self):
+        self.download_length = 32 * 1024**3 + 1
+        self.movie["MediaSources"][0]["Size"] = self.download_length
+        for self.omit_download_length in (False, True):
+            self.download_release = threading.Event()
+            result = self.call("offline",dict(action="download",itemId="abc"))
+            self.assertTrue(result["result"]["started"])
+            self.download_release.set()
+            while True:
+                event = json.loads(self.process.stdout.readline())
+                if event.get("method") == "offline.changed":
+                    self.assertIn("32 GiB",event["params"]["error"])
+                    break
+            self.assertFalse(self.offline("list")["items"])
+            self.assertFalse(list(Path(self.directory.name).rglob(".partial-*")))
 
     def test_offline_denied_or_truncated_never_published(self):
         self.policy["EnableContentDownloading"] = False
@@ -2974,6 +2991,22 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn("error", self.action("subtitles.delete", index=3, confirmed=True))
         self.assertNotIn("error", self.action("subtitles.delete", index=2, confirmed=True))
         self.assertEqual(self.writes[-1][:2], ("DELETE", "/Videos/abc/Subtitles/2"))
+
+    def test_download_limit_preserves_overwrite_destination(self):
+        destination = Path(self.directory.name) / "existing.mkv"
+        destination.write_bytes(b"keep")
+        self.download_length = 32 * 1024**3 + 1
+        self.download_release = threading.Event()
+        result = self.action("download",path=str(destination),confirmed=True,overwrite=True)
+        self.assertTrue(result["result"]["started"])
+        self.download_release.set()
+        while True:
+            event = json.loads(self.process.stdout.readline())
+            if event.get("method") == "task.finished":
+                self.assertIn("32 GiB",event["params"]["error"])
+                break
+        self.assertEqual(destination.read_bytes(),b"keep")
+        self.assertFalse(list(destination.parent.glob(".finarchy-*.part")))
 
     def test_explicit_delete_and_atomic_download(self):
         destination = Path(self.directory.name) / "download.mkv"

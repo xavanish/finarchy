@@ -102,10 +102,11 @@ dependencies = [
 
 [[package]]
 name = "finarchy"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "chrono",
  "httparse",
+ "libc",
  "ring",
  "serde",
  "serde_json",

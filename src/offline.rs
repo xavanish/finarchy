@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs::{self, DirBuilder, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{
@@ -361,36 +361,20 @@ fn download(
             .or_else(|| source["Size"].as_u64())
             .filter(|v| *v > 0)
             .ok_or("Jellyfin did not provide a file size to verify the download.")?;
-        let mut input = response.into_reader();
-        let mut output = OpenOptions::new()
+        let output = OpenOptions::new()
             .create_new(true)
             .write(true)
             .mode(0o600)
             .open(temp.join("video"))
             .map_err(|_| IO)?;
-        let mut buffer = vec![0; 256 * 1024];
-        let mut bytes = 0;
-        loop {
-            if cancel.load(Ordering::Acquire) {
-                return Err(CANCEL.into());
-            }
-            let n = input
-                .read(&mut buffer)
-                .map_err(|_| "Download interrupted. Try again.")?;
-            if n == 0 {
-                break;
-            }
-            bytes += n as u64;
-            if bytes > expected {
-                return Err(BAD.into());
-            }
-            output.write_all(&buffer[..n]).map_err(|_| IO)?;
-            update(bytes, expected);
-        }
-        if bytes != expected {
-            return Err(BAD.into());
-        }
-        output.sync_all().map_err(|_| IO)?;
+        let bytes = crate::download::copy(
+            response.into_reader(),
+            &output,
+            Some(expected),
+            LIMIT + 2 * CAPTIONS,
+            || cancel.load(Ordering::Acquire),
+            |n| update(n, expected),
+        )?;
         if preferred >= 0
             && media::valid_id(&source_id)
             && tracks
@@ -412,11 +396,13 @@ fn download(
                     && text.len() as u64 <= CAPTIONS
                     && !media::parse_vtt(&text).is_empty()
                 {
-                    local_store::write(
-                        &temp.join("subtitle.json"),
-                        &json!({"version":1,"text":text}),
-                        CAPTIONS * 2,
-                    )?;
+                    crate::download::guarded(&guard, LIMIT + CAPTIONS * 2, || {
+                        local_store::write(
+                            &temp.join("subtitle.json"),
+                            &json!({"version":1,"text":text}),
+                            CAPTIONS * 2,
+                        )
+                    })?;
                     cached = true;
                 }
             }
@@ -454,11 +440,13 @@ fn download(
             changed_at: String::new(),
             conflict: None,
         };
-        info.save(&temp)?;
+        crate::download::guarded(&guard, LIMIT, || info.save(&temp))?;
         if cancel.load(Ordering::Acquire) {
             return Err(CANCEL.into());
         }
-        fs::rename(&temp, path).map_err(|_| IO)?;
+        crate::download::guarded(&guard, 0, || {
+            fs::rename(&temp, path).map_err(|_| String::from(IO))
+        })?;
         Ok(if missed {
             "Saved offline without the unavailable external subtitle."
         } else {

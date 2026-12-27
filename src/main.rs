@@ -18,6 +18,7 @@ mod connections;
 mod dashboard;
 mod details;
 mod discovery;
+mod download;
 mod libraries;
 mod local_store;
 mod media;

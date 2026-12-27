@@ -2,7 +2,7 @@
 
 **A native Jellyfin client for the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your active Omarchy theme.
 
-**v0.4.1 · Media privacy** · [Playback compatibility](docs/media-privacy.md) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+**v0.4.2 · Download storage protection** · [Playback compatibility](docs/media-privacy.md) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
 Finarchy keeps Jellyfin credentials out of player and library artwork URLs. **Copy Jellyfin Link** copies a web link that requires the recipient’s own Jellyfin access.
 
@@ -51,6 +51,8 @@ Pick a film from **Spotlight**, invite friends with **Watch Together**, or save 
 - **Keep servers separate.** Save up to five Jellyfin connections, each with its own login. Jellyfin administrators can also manage selected user, library, plugin, and task settings.
 
 ## Offline mode
+
+**Save offline** and **Download** limit each video to 32 GiB. Finarchy checks available space on the destination drive before transferring data and before each write of up to 256 KiB. It aims to leave 2 GiB free, with additional room for offline metadata and subtitles. If space runs low or cannot be checked, Finarchy stops, removes the partial copy and leaves existing files intact. Other applications can still use the drive during a transfer.
 
 1. With a saved Jellyfin account that allows downloads, open a movie or episode, select subtitles and choose **Save offline**. Wait for **Ready offline** before disconnecting. Cancel or retry interrupted transfers from scratch.
 2. Stay signed in. Open **Home → Downloads** even if Home cannot refresh. Choose **Play offline**, **Resume offline** or **From start**. The built-in player needs to support the original file; there is no offline transcoding. Embedded tracks are included, plus the selected external text subtitle when available.

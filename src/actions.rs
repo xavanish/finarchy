@@ -3,7 +3,7 @@ use crate::{
     details::fetch_item, http_error, http_get, media, notify, present_item, string_of, State,
 };
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -595,7 +595,7 @@ fn download(state: &State, params: &Value, item: &Value) -> Result<Value, String
         .map_err(|e| e.to_string())?
         .as_nanos();
     let partial = target.with_file_name(format!(".finarchy-{}-{stamp}.part", std::process::id()));
-    let mut output = std::fs::OpenOptions::new()
+    let output = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&partial)
@@ -605,15 +605,30 @@ fn download(state: &State, params: &Value, item: &Value) -> Result<Value, String
     active_downloads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     std::thread::spawn(move || {
         let result = (|| -> Result<(), String> {
-            let response = ureq::get(&format!("{server}/Items/{id}/Download"))
+            let response = ureq::AgentBuilder::new()
+                .redirects(0)
+                .build()
+                .get(&format!("{server}/Items/{id}/Download"))
                 .set("Authorization", &auth)
                 .timeout(Duration::from_secs(600))
                 .call()
                 .map_err(action_error)?;
-            std::io::copy(&mut response.into_reader(), &mut output)
-                .map_err(|e| format!("Download failed: {e}"))?;
-            output.flush().map_err(|e| e.to_string())?;
-            output.sync_all().map_err(|e| e.to_string())?;
+            if response.status() != 200 {
+                return Err("Jellyfin did not return the original file.".into());
+            }
+            let expected = response
+                .header("Content-Length")
+                .map(str::parse::<u64>)
+                .transpose()
+                .map_err(|_| "Invalid download size.")?;
+            crate::download::copy(
+                response.into_reader(),
+                &output,
+                expected,
+                0,
+                || false,
+                |_| {},
+            )?;
             if !overwrite && target.exists() {
                 return Err(
                     "The destination appeared during the download; it was not overwritten.".into(),
