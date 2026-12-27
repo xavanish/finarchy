@@ -62,6 +62,25 @@ Column {
   }
   DetailText { width: parent.width; visible: !!root.service.profileData && !!root.service.profileData.clientSettingsError; text: root.service.profileData ? String(root.service.profileData.clientSettingsError || "") : ""; color: Commons.Color.urgent }
   DetailText { width: parent.width; visible: root.service.profilePreferencesNeedsRefresh; text: qsTr("Refresh successfully before saving again; the last result may be uncertain or stale."); color: Commons.Color.urgent }
+  Card {
+    visible:root.section===9
+    width:parent.width; padding:Style.space(16); spacing:Style.space(8); inset:true
+    property string report:""
+    id:cacheCard
+    function inspect(clear){
+      root.service.call("artCache",{clear:clear},function(result,error){
+        if(!cacheCard)return
+        cacheCard.report=error || (clear ? qsTr("Artwork cache cleared.") :
+          qsTr("%1 images · %2 MiB memory · %3 MiB disk · %4 hits · %5 misses · last Home: %6 ms")
+          .arg(result.entries).arg((result.memory/1048576).toFixed(1)).arg((result.disk/1048576).toFixed(1))
+          .arg(result.hits).arg(result.misses).arg(root.service.homeMs))
+      })
+    }
+    DetailText {width:parent.width; text:qsTr("Tagged images expire after 15 minutes. Disk overflow is temporary. Set a limit to zero to disable that tier. Clearing the cache leaves downloads and displayed images intact.")}
+    Button {objectName:"clearArtCache"; text:qsTr("Clear artwork cache"); bordered:true; onClicked:cacheCard.inspect(true)}
+    Button {objectName:"inspectArtCache"; visible:root.original.performanceStats===true; text:qsTr("Show cache statistics"); bordered:true; onClicked:cacheCard.inspect(false)}
+    DetailText {width:parent.width; visible:!!text; text:cacheCard.report}
+  }
   SettingsFieldGrid {
     id: fields
     width: parent.width

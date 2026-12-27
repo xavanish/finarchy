@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 — Intelligent playback, cinematic details & performance
+
+- Remember audio, text subtitle size and delay per movie or episode. Add series-specific intro and credits controls and playback diagnostics.
+- Add optional startup quality selection with **Auto** and extend Qt connection recovery to finite HLS streams.
+- Add full-width backdrops, original logos, attributed ratings, related titles and cast and crew filmographies from the signed-in library.
+- Select video editions, preview local trailers without watch reports, and browse seasons and episodes in responsive progress grids.
+- Load Home libraries concurrently and show Continue Watching and Next Up early. Add adaptive image sizing, a private account-scoped artwork cache and **Settings → Performance** controls.
+
 ## 0.4.2 — Download storage protection
 
 - Limit each offline video and original-file download to 32 GiB. Check the destination filesystem before and during writes to keep 2 GiB available to the user.

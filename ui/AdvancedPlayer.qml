@@ -82,11 +82,13 @@ Item {
       set("sub-border-style", "background-box")
       set("sub-back-color", prefs.subtitleBackground === "Opaque" ? "#ff000000" : "#99000000")
     }
-    set("sub-scale", size.value)
+    set("sub-scale", tools.captionSize / 24)
+    set("sub-delay", tools.delayMs / 1000)
     var properties = ["pause","volume","mute","aid","sid","seekable","duration","time-pos",
                       "hwdec-current","container-fps","display-fps","display-sync-active",
                       "video-params/gamma","video-target-params/gamma","sub-delay","af",
-                      "interpolation","hwdec","tone-mapping","video-sync-max-video-change"]
+                      "interpolation","hwdec","tone-mapping","video-sync-max-video-change",
+                      "demuxer-cache-duration","paused-for-cache","width","height","seeking"]
     properties.forEach((key,i) => send(["observe_property", i + 1, key]))
     send(["loadfile", session.url, "replace", -1, {start:String((session.positionMs || 0) / 1000)}], 2)
   }
@@ -116,6 +118,10 @@ Item {
     }
     if (msg.event === "property-change" && msg.data !== undefined && msg.data !== null) {
       state = Object.assign({}, state, {[msg.name]:msg.data})
+      if (msg.name === "time-pos" && ready && state.seekable && !state.pause && !state.seeking && !state["paused-for-cache"]) {
+        var target = tools.skipTarget(position, duration, true)
+        if (target >= 0) send(["seek",target/1000,"absolute+exact"])
+      }
       if (msg.name === "sid" && typeof msg.data === "number" && externalPending) {
         addedTrack = msg.data
         externalPending = false
@@ -362,7 +368,10 @@ Item {
           width: parent.width
           tracks: (root.session || {}).audioTracks || []
           selectedTrack: root.audio
-          onChosen: index => root.set("aid",tracks.find(t => t.index === index).nativeIndex + 1)
+          onChosen: index => {
+            root.set("aid",tracks.find(t => t.index === index).nativeIndex + 1)
+            root.service.choosePlayerSetting(root.session.playSessionId,"audio",index)
+          }
         }
         DetailText { text: qsTr("Equalizer"); font.bold:true }
         Adjustment { id:bass; label:qsTr("Bass %1 dB").arg(value); from:-12; to:12; step:1; onAdjusted:root.updateEq() }
@@ -378,8 +387,18 @@ Item {
             root.selectSubtitle(index)
           }
         }
-        Adjustment { id:size; label:qsTr("Scale %1×").arg(value.toFixed(2)); from:0.5; to:2; step:0.05; value:Math.max(0.5,Math.min(2,(root.prefs.subtitleSize || 24)/24)); onAdjusted: amount => root.set("sub-scale",amount) }
-        Adjustment { label:qsTr("Delay %1 s").arg(value.toFixed(1)); from:-5; to:5; step:0.1; onAdjusted: amount => root.set("sub-delay",amount) }
+        PlaybackTools {
+          id: tools
+          width: parent.width
+          service: root.service
+          session: root.session
+          audioIndex: root.audio
+          resolution: root.state.width && root.state.height ? root.state.width+"×"+root.state.height : ""
+          bufferStatus: root.state["paused-for-cache"] ? qsTr("Buffering…")
+            : qsTr("Buffered: %1 s").arg(Number(root.state["demuxer-cache-duration"] || 0).toFixed(1))
+          onCaptionSizeChanged: if (root.ready) root.set("sub-scale",captionSize/24)
+          onDelayMsChanged: if (root.ready) root.set("sub-delay",delayMs/1000)
+        }
       }
     }
     }

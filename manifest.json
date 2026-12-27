@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "id": "io.github.xavanish.finarchy",
   "name": "Finarchy",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "author": "Avanish",
   "license": "MIT",
   "keepLoaded": true,
-  "description": "Native Jellyfin client for Omarchy. Remember subtitles and volume per title, watch together, save videos offline and discover and track requests through Seerr.",
+  "description": "Native Jellyfin client for Omarchy. Explore cast and editions, preview local trailers, remember playback settings per title, watch together, save videos offline and track Seerr requests.",
   "kinds": [
     "service",
     "bar-widget",

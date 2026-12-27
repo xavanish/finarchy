@@ -116,6 +116,14 @@ ShellRoot {
              &&!Object.prototype.hasOwnProperty.call(wireSample,"restoreVolume"),"local mute intent and restore level never leak as unsupported Jellyfin playback fields")
             harness.verify(harness.player.nextUpStartMs===7000,"without credits markers Next Up falls back to the last five seconds")
             fixture.playbackMarkers=[{type:"Intro",startMs:3900,endMs:7000}]
+            var tools=harness.player.playbackTools
+            harness.find(harness.player,"finarchyPlaybackOptions").clicked()
+            harness.verify(harness.player.playbackPopup.visible && harness.find(tools,"finarchyDiagnostics").text.includes("Transcode"),"settings show HLS diagnostics")
+            harness.verify(tools.skipTarget(4000,12000,true)===-1,"automatic skipping defaults off")
+            tools.choose("skipIntro",true)
+            harness.verify(tools.skipTarget(4000,12000,false)===-1 && tools.skipTarget(4000,12000,true)===7000
+              && tools.skipTarget(4000,12000,true)===-1,"skip once while advancing and allow rewinds")
+            harness.player.playbackPopup.close()
             var skip=harness.find(harness.player,"finarchySkipSegment")
             harness.player.hideControls()
             harness.verify(skip.visible&&skip.enabled&&skip.text==="Skip intro"&&!harness.player.controlsShown,
@@ -129,11 +137,15 @@ ShellRoot {
              "slider saves only its final level and temporary mute does not replace it")
            harness.verify(!harness.find(harness.player,"finarchySkipSegment").visible&&harness.firstSample.paused,"skipping lands at the segment end without resuming paused playback")
           harness.verify(harness.player.captionText==="At seven seconds","seeking HLS uses the same absolute timeline as external captions")
+          harness.player.playbackTools.choose("delayMs",2000)
+          harness.verify(harness.player.captionText==="Before six seconds","positive delay shows earlier cue at current clock")
+          harness.player.playbackTools.choose("delayMs",0)
           harness.verify(harness.firstSample.audioIndex===9&&harness.firstSample.subtitleIndex===4,"HLS progress samples retain original audio/subtitle indexes")
           harness.player.selectAudio(4);harness.advance()
         }else if(harness.step===2){
           if(Date.now()-harness.since<1600)return
           harness.verify(fixture.playbackSyncPending&&fixture.transitioningNext&&!harness.calls.some(x=>x.method==="play"),"changing transcoded audio waits for final progress before renegotiating")
+          harness.verify(harness.calls.some(c=>c.method==="rememberPlayerChoice" && c.params.key==="audio" && c.params.value===4),"explicit HLS audio choice saved before restart")
           harness.verify(harness.lastStop&&Math.abs(harness.lastStop.positionMs-7000)<400&&harness.lastStop.paused,"audio renegotiation saves the exact paused absolute position")
           harness.verify(harness.window.fullscreen,"the actual App keeps its native fullscreen window during pending quality/audio transition")
           harness.acknowledge();harness.advance()
@@ -191,6 +203,13 @@ ShellRoot {
            harness.player.toggleMute()
            harness.verify(Math.abs(slider.value-0.35)<0.01&&!harness.player.userMuted,"unmute after Next Up restores the prior 35% level")
            harness.verify(harness.window.fullscreen&&!fixture.nextUpOpen,"actual next-episode playback preserves the same native fullscreen window")
+          harness.step=100
+        }else if(harness.step===100 && harness.player.directPosition>500){
+          harness.player.interruptedDirectPlayback()
+          harness.verify(harness.player.reconnecting,"HLS interruption starts bounded reconnect")
+          harness.step=101
+        }else if(harness.step===101 && !harness.player.reconnecting){
+          harness.verify(harness.player.directPosition>750 && harness.serial===3 && harness.player.reopenAttempted,"reopened HLS advances within original session")
           fixture.stop({failed:true})
           console.log("FINARCHY_STREAMING_CHECK_DONE checks="+harness.checks+" failures="+harness.failures)
           Qt.quit()

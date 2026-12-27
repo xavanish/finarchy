@@ -170,6 +170,9 @@ ShellRoot {
        state.detail={id:"episode",type:"Episode",title:"Parent show · S01E01",seriesName:"Parent show",seriesId:"parent",userData:{}}
        var favoriteButton=test.find(episodeDetails,"finarchyDetailFavorite")
        var heading=test.find(episodeDetails,"finarchyDetailHeading")
+       // Resolve the cinematic banner and action rows before mapping the click.
+       for(var ancestor=heading.parent;ancestor && ancestor!==episodeDetails;ancestor=ancestor.parent)
+         if(typeof ancestor.forceLayout==="function")ancestor.forceLayout()
        test.verify(!favoriteButton.visible && episodeDetails.canOpenSeries,"episode details hide Favorite and enable show navigation")
        test.verify(pointer.mouseClick(heading,heading.width/2,heading.height/2,Qt.LeftButton,Qt.NoModifier,0)
          && state.requestedDetailsId==="parent" && state.detail.type==="Series"

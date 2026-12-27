@@ -12,7 +12,9 @@
 
 mod account;
 mod actions;
+mod art_cache;
 mod branding;
+mod cinema;
 mod client_settings;
 mod connections;
 mod dashboard;
@@ -25,6 +27,7 @@ mod media;
 mod next_up;
 mod offline;
 mod playback;
+mod playback_choices;
 mod plugins;
 mod policy;
 mod preferences;
@@ -357,7 +360,10 @@ fn http_get(url: &str, token: &str) -> Result<Value, String> {
     // Jellyfin 12 dropped `X-Emby-Token` and query-string tokens for API
     // endpoints; only the Authorization header is accepted there.
     let authorization = format!("MediaBrowser Token=\"{token}\"");
-    let response = ureq::get(url)
+    static HTTP: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let response = HTTP
+        .get_or_init(|| ureq::AgentBuilder::new().redirects(0).build())
+        .get(url)
         .set("Authorization", &authorization)
         .set("Accept", "application/json")
         .timeout(Duration::from_secs(20))
@@ -429,6 +435,7 @@ struct Playing {
     item_id: String,
     title: String,
     media_source_id: String,
+    audio_tracks: Vec<Value>,
     subtitles: Vec<Value>,
     play_session_id: String,
     runtime_ticks: u64,
@@ -759,7 +766,44 @@ fn home(state: &State, params: &Value) -> Result<Value, String> {
         "{}/Users/{}/Views",
         state.config.server, state.config.user_id
     );
-    let views = http_get(&views_url, token)?;
+    let settings = client_settings::load(state).unwrap_or_default();
+    let workers = settings["libraryWorkers"].as_u64().unwrap_or(3).clamp(1, 4) as usize;
+    let (resume, next, views) = std::thread::scope(|s| {
+        let resume = (workers >= 2).then(|| s.spawn(|| resume_items(state, 0, 12)));
+        let next = (workers >= 3).then(|| s.spawn(|| next_up::home_items(state, 0, limit.min(12))));
+        let views = if params["priorityOnly"] == true {
+            Ok(Value::Null)
+        } else {
+            http_get(&views_url, token)
+        };
+        let resume = resume.map_or_else(|| resume_items(state, 0, 12), |t| t.join().unwrap());
+        let next = next.map_or_else(
+            || next_up::home_items(state, 0, limit.min(12)),
+            |t| t.join().unwrap(),
+        );
+        (resume, next, views)
+    });
+    let views = views?;
+    let continue_items = resume?;
+    let (next_up_items, next_up_count, next_up_error) = match next {
+        Ok((items, count)) => (items, count, ""),
+        Err(_) => (
+            Vec::new(),
+            0,
+            "Could not load Next Up. Refresh Home to try again.",
+        ),
+    };
+    if params["priorityOnly"] == true {
+        return Ok(
+            json!({"continue":continue_items,"nextUp":next_up_items,"nextUpCount":next_up_count,"nextUpError":next_up_error}),
+        );
+    }
+    if let Some(generation) = params["generation"].as_u64() {
+        notify(
+            "home.priority",
+            json!({"generation":generation,"continue":continue_items,"nextUp":next_up_items,"nextUpCount":next_up_count,"nextUpError":next_up_error}),
+        );
+    }
     let libraries = views
         .get("Items")
         .and_then(Value::as_array)
@@ -767,15 +811,11 @@ fn home(state: &State, params: &Value) -> Result<Value, String> {
         .unwrap_or_default();
 
     let fields = "ProductionYear,RunTimeTicks,SeriesName,ParentIndexNumber,IndexNumber,PrimaryImageAspectRatio,SeriesPrimaryImage";
-    let mut sections = Vec::new();
-    for view in libraries {
-        let id = string_of(&view, "Id");
-        let name = string_of(&view, "Name");
-        if id.is_empty() {
-            continue;
-        }
-        let recently_added = !is_live_tv(&view);
-        let latest = if recently_added {
+    let load = |view: &Value| -> Result<Value, String> {
+        let id = string_of(view, "Id");
+        let name = string_of(view, "Name");
+        let recently_added = !is_live_tv(view);
+        let latest = if recently_added && settings["showRecent"] != false {
             let url = format!(
                 "{}/Users/{}/Items/Latest?ParentId={}&Limit={}&Fields={}&GroupItems=true&ExcludeItemTypes=TvChannel,TvProgram",
                 state.config.server, state.config.user_id, id, limit, fields
@@ -793,26 +833,49 @@ fn home(state: &State, params: &Value) -> Result<Value, String> {
                     .collect()
             })
             .unwrap_or_default();
-        sections.push(json!({
+        Ok(json!({
             "id": id,
             "name": name,
-            "image": present_item(state, &view)["image"],
-            "images": media::image_urls(state, &view, true),
+            "image": present_item(state, view)["image"],
+            "images": media::image_urls(state, view, true),
             "items": items,
             "recentlyAdded": recently_added,
-        }));
-    }
-
-    let continue_items = resume_items(state, 0, 12)?;
-    let (next_up_items, next_up_count, next_up_error) =
-        match next_up::home_items(state, 0, limit.min(12)) {
-            Ok((items, count)) => (items, count, ""),
-            Err(_) => (
-                Vec::new(),
-                0,
-                "Could not load Next Up. Refresh Home to try again.",
-            ),
-        };
+        }))
+    };
+    let queue = std::sync::Mutex::new(
+        libraries
+            .iter()
+            .filter(|v| {
+                let id = string_of(v, "Id");
+                media::valid_id(&id) || (is_live_tv(v) && !id.is_empty())
+            })
+            .enumerate(),
+    );
+    let mut rows = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers.min(libraries.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut rows = Vec::new();
+                    loop {
+                        let Some((i, view)) = queue.lock().unwrap().next() else {
+                            break;
+                        };
+                        rows.push((i, load(view)));
+                    }
+                    rows
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    rows.sort_unstable_by_key(|r| r.0);
+    let sections = rows
+        .into_iter()
+        .map(|r| r.1)
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({
         "continue": continue_items,
         "nextUp": next_up_items,
@@ -940,7 +1003,13 @@ fn present_item(state: &State, item: &Value) -> Value {
         .and_then(|u| u.get("PlaybackPositionTicks"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let progress = if runtime > 0 {
+    let progress = if item["Type"] == "Season" {
+        item["UserData"]["PlayedPercentage"]
+            .as_f64()
+            .unwrap_or_default()
+            .clamp(0., 100.)
+            .round() as u64
+    } else if runtime > 0 {
         ((position as f64 / runtime as f64) * 100.0).round() as u64
     } else {
         0
@@ -1043,8 +1112,7 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
             return Err("The selected episode no longer belongs to this TV show.".into());
         }
     }
-    let sources = item.get("MediaSources").and_then(Value::as_array);
-    let source = sources.and_then(|sources| sources.first()).unwrap_or(&item);
+    let source = cinema::source(&item, params)?;
     let media_source_id = string_of(source, "Id");
     let streams = source
         .get("MediaStreams")
@@ -1074,8 +1142,10 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
     };
     // Fetch user data at play time: another device may have advanced beyond
     // the cached poster/details position. Only explicit Play from start resets it.
-    let runtime = item["RunTimeTicks"]
+    let runtime = source["RunTimeTicks"]
         .as_u64()
+        .filter(|n| *n > 0)
+        .or_else(|| item["RunTimeTicks"].as_u64())
         .unwrap_or(0)
         .min(i64::MAX as u64);
     let mut position = if is_season || restart_series || (!is_series && params["fromStart"] == true)
@@ -1112,13 +1182,17 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
     } else {
         start_volume.or_else(|| client_settings::volume(state, &item_id))
     };
-    if params["quality"].as_str().is_some_and(|q| q != "direct") && runtime == 0 {
+    if params["quality"]
+        .as_str()
+        .is_some_and(|q| !matches!(q, "direct" | "auto"))
+        && runtime == 0
+    {
         return Err(
             "Transcoding requires a finite video duration for safe resume and seeking.".into(),
         );
     }
     let token = state.token.as_deref().unwrap_or_default().to_string();
-    let stream = streaming::prepare(state, &item_id, source, &streams, params, &user)?;
+    let stream = streaming::prepare(state, &item_id, source, &streams, params, &user, runtime)?;
     let route = relay::prepare(state, stream.url)?;
 
     stop(state);
@@ -1140,6 +1214,7 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
         item_id: item_id.clone(),
         title: title.clone(),
         media_source_id,
+        audio_tracks: media::audio_tracks(&streams),
         subtitles: subtitles.clone(),
         play_session_id: play_session_id.clone(),
         runtime_ticks: runtime,
@@ -1152,6 +1227,9 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
         "url": url, "positionMs": position / 10_000, "playSessionId": play_session_id, "reportProgress": state.reporter.enabled(),
         "subtitles": subtitles,
         "type":item["Type"],"seriesId":item["SeriesId"],
+        "playerChoices": playback_choices::settings(state),
+        "editionId":params["editionId"],
+        "diagnostics":stream.diagnostics,"autoQuality":params["quality"]=="auto",
         "audioTracks": media::audio_tracks(&streams),
         "defaultAudioIndex": stream.audio_index,"selectedAudioIndex":stream.audio_index,
         "quality":stream.quality,"playMethod":if stream.transcoded{"Transcode"}else{"DirectPlay"},
@@ -1350,6 +1428,7 @@ fn main() {
             "continue",
             "library",
             "details",
+            "relatedTitles",
             "subtitle",
             "playbackSegments",
             "episodeNeighbors",
@@ -1394,6 +1473,7 @@ fn main() {
                     "continue" => continue_watching(&view, &params),
                     "library" => library(&view, &params),
                     "details" => details(&view, &params),
+                    "relatedTitles" => cinema::related(&view, &params),
                     "subtitle" => subtitle(&view, &params),
                     "playbackSegments" => playback_segments(&view, &params),
                     "episodeNeighbors" => next_up::neighbors(&view, &params),
@@ -1416,6 +1496,7 @@ fn main() {
         }
         let outcome = match method.as_str() {
             "status" => Ok(status(&state)),
+            "artCache" => relay::cache_info(&state, params["clear"] == true),
             "offline" => offline.request(&mut state, &params),
             "account" => account::account(&state),
             "profile" => profile::request(&state, &params),
@@ -1434,12 +1515,20 @@ fn main() {
             "subtitle" => subtitle(&state, &params),
             "rememberSubtitle" => subtitle_choice::save(&state, &params),
             "rememberVolume" => client_settings::save_volume(&state, &params),
+            "rememberPlayerChoice" => playback_choices::save(&state, &params),
             "nextup" => next_up::next(&state, &params),
             "userData" => user_data(&state, &params),
             "itemAction" => actions::request(&state, &params),
             "play" => play(&mut state, &params),
             "playback" => playback_update(&mut state, &params),
             "stop" => stop_request(&mut state, &params),
+            "preview" => cinema::preview(&state, &params),
+            "closePreview" => {
+                if state.playing.is_none() {
+                    relay::close_preview(&string_of(&params, "url"));
+                }
+                Ok(json!({}))
+            }
             other => Err(format!("unknown method: {other}")),
         };
 

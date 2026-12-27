@@ -23,12 +23,15 @@ pub fn fetch_item(state: &State, id: &str) -> Result<Value, String> {
 pub fn details(state: &State, params: &Value) -> Result<Value, String> {
     let id = string_of(params, "itemId");
     let item = fetch_item(state, &id)?;
+    if !crate::servers::same(&id, &string_of(&item, "Id")) {
+        return Err("The requested title changed. Refresh and try again.".into());
+    }
     if params["spotlight"] == true {
         return crate::spotlight::summary(state, &id, &item);
     }
     let mut result = present_item(state, &item);
     result["canDownload"] = json!(item["CanDownload"] == true && state.temporary.is_none());
-    let mut backdrops = media::image_urls(state, &item, true);
+    let mut backdrops = media::sized_images(state, &item, true, false);
     backdrops.sort_by_key(|url| !url.contains("/Images/Backdrop?"));
     result["backdropImages"] = json!(backdrops);
     for (out, key) in [
@@ -62,17 +65,15 @@ pub fn details(state: &State, params: &Value) -> Result<Value, String> {
         .iter()
         .take(150)
         .map(|person| {
-            let mut value =
-                json!({"name": person["Name"], "role": person["Role"], "type": person["Type"]});
+            let mut value = json!({"id":person["Id"].as_str().filter(|s|media::valid_id(s)),
+                    "name": person["Name"], "role": person["Role"], "type": person["Type"]});
             let dto = json!({"Id":person["Id"], "ImageTags":{"Primary":person["PrimaryImageTag"]}});
             value["images"] = json!(media::image_urls(state, &dto, false));
             value
         })
         .collect::<Vec<_>>());
-    let source = item["MediaSources"]
-        .as_array()
-        .and_then(|sources| sources.first())
-        .unwrap_or(&item);
+    let source = crate::cinema::source(&item, params)?;
+    crate::cinema::decorate(state, &item, source, &mut result);
     let streams = source
         .get("MediaStreams")
         .or_else(|| item.get("MediaStreams"))

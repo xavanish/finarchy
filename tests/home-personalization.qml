@@ -76,7 +76,34 @@ ShellRoot {
       test.verify(!preferences.dirty&&editor.rows.join(",")===HomeLayout.keys.join(","),"discard restores the previous order")
       state.refreshSuggestions()
       var stale=state.calls.slice(-1)[0]
+      preferences.section=9
+      preferences.visible=true
+      state.profileData={clientSettings:{artMemory:128,performanceStats:true},clientSettingsFields:[
+        {section:9,key:"artMemory",kind:"integer",label:"Memory",minimum:0,maximum:256},
+        {section:9,key:"performanceStats",kind:"boolean",label:"Show diagnostics"}
+      ]}
+      var stats=test.find(preferences,"inspectArtCache")
+      test.verify(stats.visible && preferences.descriptors.length===2,"Performance loads only its own typed fields")
+      stats.clicked()
+      var read=state.calls.slice(-1)[0]
+      test.verify(read.method==="artCache" && !read.params.clear,"diagnostics are read-only")
+      read.callback({entries:3,hits:4,misses:3,memory:500,disk:0},"")
+      test.find(preferences,"clearArtCache").clicked()
+      var clear=state.calls.slice(-1)[0]
+      test.verify(clear.method==="artCache" && clear.params.clear===true,"Clear targets the relay cache only")
+      clear.callback({},"")
+      state.refreshPlaybackData("movie")
+      var updates=state.calls.slice(-2)
+      test.verify(updates[0].method==="home" && updates[0].params.priorityOnly && updates[1].method==="details","playback refresh skips full Home")
+      updates[1].callback({id:"movie",played:true,progress:100},"")
+      test.verify(state.sections[0].items[0].played && !state.homeSuggestions.unwatched.length,"played item updates recent progress")
+      state.rememberPage("details:movie",{overview:"Cached summary"})
+      state.inspect(movie)
+      test.verify(state.detail.overview==="Cached summary" && state.detailLoading,"cached presentation appears while live details load")
+      state.calls.slice(-1)[0].callback({id:"movie",overview:"Fresh summary",selectedSubtitle:3},"")
+      test.verify(state.detail.overview==="Fresh summary" && state.selectedSubtitle===3,"fresh details restore current subtitle choices")
       state.applyStatus({configured:true,server:"https://two.example.invalid",userId:"user-b",clientSettings:test.settings,playbackSync:{},connections:{entries:[]}})
+      test.verify(!state.cachedPage("details:movie"),"switching accounts evicts cached title previews")
       stale.callback({recommended:[movie],favorites:[movie]},"")
       test.verify(state.homeSuggestions.recommended.length===0&&state.homeSuggestions.favorites.length===0,"late responses cannot leak another profile's recommendations or favorites")
       console.log("HOME_RESULT: "+JSON.stringify({checks:checks,failures:failures}))

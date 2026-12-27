@@ -14,6 +14,8 @@ static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 pub fn defaults() -> Value {
     json!({"posterSize":"Normal","showYears":true,"showLibraries":true,
+        "artCache":true,"artMemory":128,"artDisk":500,"libraryWorkers":3,
+        "artQuality":"Adaptive","lazyRows":true,"backgroundRefresh":true,"prioritizePlayback":true,"performanceStats":false,
         "showContinue":true,"showRecent":true,"continueFirst":false,
         "showNextUp":true,"showRecommended":true,"showBecause":true,
         "showFavorites":true,"showUnwatched":true,"homeOrder":[],
@@ -25,6 +27,12 @@ pub fn defaults() -> Value {
 }
 fn valid(key: &str, value: &Value) -> bool {
     match key {
+        "artCache" | "lazyRows" | "backgroundRefresh" | "prioritizePlayback"
+        | "performanceStats" => value.is_boolean(),
+        "artMemory" => value.as_u64().is_some_and(|n| n <= 256),
+        "artDisk" => value.as_u64().is_some_and(|n| n <= 1024),
+        "libraryWorkers" => value.as_u64().is_some_and(|n| (1..=4).contains(&n)),
+        "artQuality" => matches!(value.as_str(), Some("Adaptive" | "High")),
         "autoSubtitles" | "externalFirst" => value.is_boolean(),
         "subtitleLanguages" => value.as_str().is_some_and(|s| {
             s.len() <= 80
@@ -68,6 +76,15 @@ fn valid(key: &str, value: &Value) -> bool {
 }
 pub fn fields() -> Value {
     json!([
+        {"key":"artCache","kind":"boolean","section":9,"label":"Cache tagged artwork for this session"},
+        {"key":"artMemory","kind":"integer","section":9,"label":"Compressed artwork in memory (MiB)","minimum":0,"maximum":256},
+        {"key":"artDisk","kind":"integer","section":9,"label":"Temporary disk overflow (MiB)","minimum":0,"maximum":1024},
+        {"key":"libraryWorkers","kind":"integer","section":9,"label":"Concurrent Home library requests","minimum":1,"maximum":4},
+        {"key":"artQuality","kind":"enum","section":9,"label":"Artwork quality","choices":["Adaptive","High"]},
+        {"key":"lazyRows","kind":"boolean","section":9,"label":"Load artwork near visible Home rows"},
+        {"key":"backgroundRefresh","kind":"boolean","section":9,"label":"Refresh Home while browsing"},
+        {"key":"prioritizePlayback","kind":"boolean","section":9,"label":"Pause background refresh during playback"},
+        {"key":"performanceStats","kind":"boolean","section":9,"label":"Show performance diagnostics"},
         {"key":"posterSize","kind":"enum","section":4,"label":"Poster size","choices":["Small","Normal","Large"]},
         {"key":"showYears","kind":"boolean","section":4,"label":"Show release years / episode labels"},
         {"key":"showLibraries","kind":"boolean","section":5,"label":"Show My libraries"},
@@ -272,6 +289,12 @@ pub fn save(state: &State, params: &Value) -> Result<Value, String> {
     let path = path(state)?;
     let values = merge(&load_path(&path)?, params)?;
     save_path(&path, &values)?;
+    if params["changes"]
+        .as_object()
+        .is_some_and(|p| p.keys().any(|k| k.starts_with("art")))
+    {
+        crate::relay::configure(state, &values);
+    }
     Ok(json!({"ok":true,"clientSettings":values}))
 }
 #[cfg(test)]
@@ -297,7 +320,7 @@ mod tests {
         assert!(merge(&saved, &args).is_err());
         assert_ne!(scope("server-a", "user"), scope("server-b", "user"));
         assert_ne!(scope("server-a", "user"), scope("server-a", "other"));
-        assert_eq!(fields().as_array().unwrap().len(), 26);
+        assert_eq!(fields().as_array().unwrap().len(), 35);
         assert_eq!(defaults()["autoplayNext"], true);
     }
     #[test]

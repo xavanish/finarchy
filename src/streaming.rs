@@ -2,14 +2,62 @@
 use crate::{
     json, media, playback, servers, string_of, State, Value, CLIENT, DEVICE, DEVICE_ID, VERSION,
 };
-use std::{io::Read, time::Duration};
+use std::{
+    io::Read,
+    time::{Duration, Instant},
+};
 pub struct Stream {
     pub url: String,
     pub session_id: String,
     pub quality: String,
     pub audio_index: i64,
     pub transcoded: bool,
+    pub diagnostics: Value,
 }
+
+// One bounded measurement only when the viewer chose Auto. Include request
+// latency, reserve 25% headroom and never probe by downloading the movie.
+fn connection_rate(state: &State) -> Option<u64> {
+    const SIZE: u64 = 524288;
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let start = Instant::now();
+    let response = agent
+        .get(&format!(
+            "{}/Playback/BitrateTestBytes?size={SIZE}",
+            state.config.server
+        ))
+        .set(
+            "Authorization",
+            &format!("MediaBrowser Token=\"{}\"", state.token.as_deref()?),
+        )
+        .set("Accept-Encoding", "identity")
+        .timeout(Duration::from_secs(3))
+        .call()
+        .ok()?;
+    if response.status() != 200 || response.content_type() != "application/octet-stream" {
+        return None;
+    }
+    let count = std::io::copy(
+        &mut response.into_reader().take(SIZE + 1),
+        &mut std::io::sink(),
+    )
+    .ok()?;
+    (count == SIZE).then(|| SIZE * 8000 / (start.elapsed().as_millis() as u64).max(1))
+}
+
+fn auto_profile(rate: u64, source: u64, limit: u64, height: u64) -> &'static str {
+    let budget = (rate * 3 / 4).min(limit);
+    if source <= budget || source <= 1_500_000 {
+        "direct"
+    } else if budget >= 8_000_000 && height >= 1080 {
+        "1080p"
+    } else if budget >= 4_000_000 && height >= 720 {
+        "720p"
+    } else {
+        "480p"
+    }
+}
+
 pub fn prepare(
     state: &State,
     item_id: &str,
@@ -17,12 +65,75 @@ pub fn prepare(
     streams: &[Value],
     params: &Value,
     user: &Value,
+    runtime: u64,
 ) -> Result<Stream, String> {
-    let quality = params
+    let requested_quality = params
         .get("quality")
         .map(|v| v.as_str().ok_or("Invalid playback quality."))
         .transpose()?
         .unwrap_or("direct");
+    let video = streams
+        .iter()
+        .find(|t| t["Type"] == "Video")
+        .unwrap_or(&Value::Null);
+    let bitrate = source["Bitrate"]
+        .as_u64()
+        .or_else(|| video["BitRate"].as_u64())
+        .filter(|n| *n > 0);
+    let height = video["Height"].as_u64().filter(|n| *n <= 32768);
+    let limit = user["Policy"]["RemoteClientBitrateLimit"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .unwrap_or(u64::MAX);
+    let mut measured = None;
+    let mut reason = "direct";
+    let quality = if requested_quality == "auto" {
+        if params["confirmed"] != true || params["together"] == true {
+            return Err("Select Auto explicitly for individual playback.".into());
+        }
+        if runtime == 0
+            || source["IsInfiniteStream"] == true
+            || source["RequiresOpening"] == true
+            || !media::valid_id(&string_of(source, "Id"))
+            || limit < 256000
+            || user["Policy"]["EnableVideoPlaybackTranscoding"] != true
+            || user["Policy"]["EnableAudioPlaybackTranscoding"] != true
+        {
+            reason = "unavailable";
+            "direct"
+        } else if let Some(original) = bitrate {
+            measured = connection_rate(state);
+            if let Some(rate) = measured {
+                let selected = auto_profile(rate, original, limit, height.unwrap_or(1080));
+                reason = if selected == "direct" {
+                    "fits"
+                } else if limit < rate * 3 / 4 {
+                    "limit"
+                } else {
+                    "bandwidth"
+                };
+                selected
+            } else {
+                reason = "unmeasured";
+                "direct"
+            }
+        } else {
+            reason = "unknown";
+            "direct"
+        }
+    } else {
+        if requested_quality != "direct" {
+            reason = "manual"
+        }
+        requested_quality
+    };
+    let codec: String = string_of(video, "Codec")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(24)
+        .collect();
+    let mut diagnostics = json!({"sourceBitrate":bitrate,"width":video["Width"].as_u64().filter(|n|*n<=32768),
+        "height":height,"videoCodec":codec,"connectionBps":measured,"reason":reason});
     let profile = match quality {
         "direct" => None,
         "1080p" => Some((1920, 1080, 8_000_000u64)),
@@ -41,6 +152,7 @@ pub fn prepare(
         .transpose()?;
     let audio_index = requested
         .filter(|n| *n >= 0)
+        .or_else(|| crate::playback_choices::audio(state, item_id, &tracks))
         .or_else(|| {
             source["DefaultAudioStreamIndex"].as_i64().filter(|n| {
                 *n >= 0
@@ -146,12 +258,14 @@ pub fn prepare(
             height,
             bitrate,
         )?;
+        diagnostics["targetBps"] = json!(bitrate);
         return Ok(Stream {
             url,
             session_id,
             quality: quality.into(),
             audio_index: selected,
             transcoded: true,
+            diagnostics,
         });
     }
     let session_id = playback::session_id()?;
@@ -168,6 +282,7 @@ pub fn prepare(
         quality: "direct".into(),
         audio_index,
         transcoded: false,
+        diagnostics,
     })
 }
 fn post_info(state: &State, id: &str, body: &Value) -> Result<Value, String> {
@@ -324,6 +439,23 @@ fn alternate_guid(id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn auto_quality_leaves_headroom_and_respects_caps() {
+        assert_eq!(
+            auto_profile(20_000_000, 12_000_000, u64::MAX, 1080),
+            "direct"
+        );
+        assert_eq!(
+            auto_profile(12_000_000, 12_000_000, u64::MAX, 1080),
+            "1080p"
+        );
+        assert_eq!(
+            auto_profile(12_000_000, 12_000_000, 4_000_000, 1080),
+            "720p"
+        );
+        assert_eq!(auto_profile(5_000_000, 12_000_000, u64::MAX, 1080), "480p");
+        assert_eq!(auto_profile(12_000_000, 12_000_000, u64::MAX, 720), "720p");
+    }
     #[test]
     fn hls_accepts_only_exact_guid_aliases_on_the_trusted_route() {
         let config = crate::Config {

@@ -2,15 +2,21 @@
 
 **A native Jellyfin client for the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your active Omarchy theme.
 
-**v0.4.2 · Download storage protection** · [Playback compatibility](docs/media-privacy.md) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+**v0.5.0 · Intelligent playback, cinematic details & performance** · [Playback compatibility](docs/media-privacy.md) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
 Finarchy keeps Jellyfin credentials out of player and library artwork URLs. **Copy Jellyfin Link** copies a web link that requires the recipient’s own Jellyfin access.
 
 ![Spotlight featuring The Last Horizon above Continue watching and My libraries](docs/screenshots/home.webp)
 
-## What’s new in 0.4.0
+## What’s new in 0.5.0
 
-Resume each movie or episode with its own subtitle selection and volume. In **Home → Requests**, browse Seerr, save titles to your watchlist and track downloads. To include Seerr in a library search, select **Include Seerr** after submitting a title.
+- **Cinematic details.** Show full-width backdrops, original title logos and attributed ratings. Explore cast and crew filmographies, related titles, available editions, local trailer previews and responsive season and episode grids.
+- **Intelligent playback.** Remember audio, subtitle size and delay per movie or episode. Use optional **Auto** quality, automatic intro and credits skips for a series, playback diagnostics and Qt reconnect for finite HLS streams.
+- **Faster Home.** Load libraries concurrently, show Continue Watching and Next Up early, and reuse a private account-scoped artwork cache with adaptive image sizing. Tune it in **Settings → Performance**.
+
+### Requests with Seerr
+
+In **Home → Requests**, browse Seerr, save titles to your watchlist and track downloads. To include Seerr in a library search, select **Include Seerr** after submitting a title.
 
 | [Browse Seerr](#connecting-seerr-optional) | [Search both services](#search-jellyfin-and-seerr-together) |
 | --- | --- |
@@ -43,7 +49,7 @@ Pick a film from **Spotlight**, invite friends with **Watch Together**, or save 
 - **Spotlight.** See original title logos and automatically framed backdrops. Finarchy compares Jellyfin artwork locally, then lets you play, open details or follow a trailer link from Home.
 - **Keep watching.** Use **Resume** to pick up where you stopped, or jump between TV episodes with **Previous episode** and **Next episode**. **Next Up** appears at the credits when Jellyfin provides a marker, or near the end otherwise. You can cancel the countdown or turn autoplay off in Settings.
 - **Watch your way.** Go fullscreen, switch audio tracks, turn on subtitles, or skip an intro or recap when Jellyfin marks it. Finarchy plays the original file by default. You can ask Jellyfin to convert it to a 1080p, 720p, or 480p stream when needed.
-- **Advanced player (optional).** After [building the module](#install), choose **Advanced · mpv** on a movie or episode to Direct Play inside Finarchy. Open **Settings** over the video for tracks, three-band EQ, subtitle scale and delay, decoding, HDR tone mapping and interpolation. Settings apply to this playback only. Use Space to pause, arrows to seek or adjust volume, M to mute, F or double-click for fullscreen and Q to stop.
+- **Advanced player (optional).** After [building the module](#install), choose **Advanced · mpv** on a movie or episode to Direct Play inside Finarchy. Open **Settings** for tracks, subtitle size and delay, diagnostics and series skips. EQ, decoding, HDR tone mapping and interpolation apply to this playback only. Use Space to pause, arrows to seek or adjust volume, M to mute, F or double-click for fullscreen and Q to stop.
 - **Subtitle priority.** In Settings → Subtitles, choose your languages in order and prefer external or embedded subtitles within each language. Finarchy remembers manual choices, including Off, for that movie or episode on this device and account. If the track disappears, the normal preference applies.
 - **Media requests.** Open **Home → Requests** to search Seerr, request movies or seasons and track their status. Seerr request managers can approve or decline pending requests.
 - **Watch Together.** Use Jellyfin SyncPlay to share playback with others on the same server.
@@ -126,7 +132,7 @@ In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.
 omarchy plugin add https://github.com/xavanish/finarchy.git --enable
 ```
 
-Finarchy includes the [Jellyfin helper](prebuilt/README.md) for Linux x86‑64. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
+This source build requires `make install`. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
 
 ### Optional embedded mpv player
 

@@ -109,6 +109,14 @@ class ProtocolTest(unittest.TestCase):
 
         class Jellyfin(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
+                if self.path == "/Playback/BitrateTestBytes?size=524288":
+                    fixture.probed = True
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/octet-stream")
+                    self.send_header("Content-Length","524288")
+                    self.end_headers()
+                    self.wfile.write(bytes(524288))
+                    return
                 fixture.requests.append(self.path)
                 if self.path == "/System/Info/Public":
                     fixture.public_tokens.append(self.headers.get("Authorization"))
@@ -131,7 +139,13 @@ class ProtocolTest(unittest.TestCase):
                         self.send_response(200);self.send_header("Content-Type","image/png");self.end_headers();self.wfile.write(fixture.logo_bytes)
                     return
                 assert self.headers["Authorization"] == 'MediaBrowser Token="test-token"'
-                if self.path.startswith(("/Videos/abc/master.m3u8?", "/Videos/abc/main.m3u8", "/Videos/abc/hls1/main/", "/Videos/abc/stream?", "/Items/abc/Images/Primary?")):
+                if self.path=="/Items/abc/LocalTrailers?UserId=abcdef":
+                    self.json_response(getattr(fixture,"local_trailers",[]))
+                    return
+                if hasattr(fixture,"related") and self.path.startswith(("/Items/abc/Similar?", "/Users/abcdef/Items?PersonIds=")):
+                    self.json_response({"Items":fixture.related})
+                    return
+                if self.path.startswith(("/Videos/def/stream?", "/Videos/abc/master.m3u8?", "/Videos/abc/main.m3u8", "/Videos/abc/hls1/main/", "/Videos/abc/stream?", "/Items/abc/Images/Primary?")):
                     code, kind, body = 200, "video/mp2t", getattr(fixture,"media_bytes",b"fixture")
                     if "master.m3u8" in self.path:
                         body = getattr(fixture, "playlist", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nmain.m3u8?ApiKey=test-token\n")
@@ -649,6 +663,49 @@ class ProtocolTest(unittest.TestCase):
             return response.read()
         finally:
             conn.close()
+
+    def test_performance_cache_scope_clear_and_image_tags(self):
+        def image():
+            return self.call("details", {"itemId":"abc"})["result"]["images"][0]
+        first=image()
+        self.assertIn("maxWidth=420",first)
+        self.assertIn("tag=poster",first)
+        self.assertEqual(self.local_media(first),self.logo_bytes)
+        self.assertEqual(self.local_media(first),self.logo_bytes)
+        self.assertEqual(self.call("artCache")["result"]["hits"],1)
+        self.movie["ImageTags"]["Primary"]="new"
+        self.assertEqual(self.local_media(image()),self.logo_bytes)
+        self.assertEqual(sum("/Images/Primary?" in path for path in self.requests),2)
+        self.assertEqual(self.call("artCache",{"clear":True})["result"]["entries"],0)
+        self.local_media(first)
+        self.assertEqual(sum("/Images/Primary?" in path for path in self.requests),3)
+        self.call("logout")
+        self.local_media(first,404)
+        self.assertIn("error",self.call("artCache"))
+
+    def test_performance_settings_disk_and_disable(self):
+        self.prepare_stored_preferences()
+        for change in (dict(artDisk=1025),dict(artMemory=-1),dict(libraryWorkers=0)):
+            self.assertIn("error",self.native_settings_save(change))
+        self.assertIn("result",self.native_settings_save(dict(artMemory=0,artQuality="High")))
+        image=self.call("details",{"itemId":"abc"})["result"]["images"][0]
+        self.assertIn("maxWidth=1280",image)
+        self.local_media(image)
+        self.local_media(image)
+        stats=self.call("artCache")["result"]
+        if stats["disk"]:
+            self.assertEqual(stats["disk"],len(self.logo_bytes))
+            self.assertEqual(stats["hits"],1)
+        self.assertEqual(stats["memory"],0)
+        self.assertIn("result",self.native_settings_save(dict(artCache=False)))
+        self.local_media(image)
+        self.assertEqual(self.call("artCache")["result"]["entries"],0)
+
+    def test_performance_priority_refresh_skips_libraries(self):
+        home=self.call("home",{"priorityOnly":True})["result"]
+        self.assertTrue(home["continue"])
+        self.assertIn("nextUp",home)
+        self.assertFalse(any("/Latest" in p or "/Views" in p for p in self.requests))
 
     def test_relay_scopes_playback_and_artwork(self):
         image = self.call("details", {"itemId":"abc"})["result"]["images"][-1]
@@ -1258,6 +1315,47 @@ class ProtocolTest(unittest.TestCase):
         args={**self.library_args("images.upload"),"itemId":"abc","imageType":"Primary","path":str(path)}
         self.assertIn("result",self.call("libraries",args))
         self.assertEqual(self.writes[-1][1],f"/Items/{self.library_id}/Images/Primary")
+
+    def test_player_choices_follow_episode_and_series(self):
+        self.movie.update(Type="Episode", SeriesId="ddd")
+        tracks = self.movie["MediaSources"][0]["MediaStreams"]
+        tracks.extend([dict(Type="Audio",Index=4,Language="eng"),dict(Type="Audio",Index=9,Language="ell")])
+        self.item_overrides={"def":dict(self.movie, Id="def")}
+        def play(item):
+            return self.call("play",{"itemId":item})["result"]
+        sid=play("abc")["playSessionId"]
+        def save(key,value):
+            return self.call("rememberPlayerChoice",dict(playSessionId=sid,key=key,value=value))
+        for key,value in [("audio",55),("size",49),("delayMs",-5001),("skipIntro",1)]:
+            self.assertIn("error",save(key,value))
+        for key,value in [("audio",9),("size",33),("delayMs",-400),("skipIntro",True)]:
+            self.assertIn("result",save(key,value))
+        self.call("stop")
+        self.crash_backend()
+        self.start_backend()
+        other=play("def")
+        self.assertIn("error",save("size",19))
+        self.assertEqual(other["playerChoices"],dict(size=None,delayMs=0,skipIntro=True,skipCredits=False))
+        self.assertEqual(other["defaultAudioIndex"],4)
+        self.call("stop")
+        tracks[-1]["Index"]=12
+        restored=play("abc")
+        self.assertEqual(restored["defaultAudioIndex"],12)
+        self.assertEqual(restored["playerChoices"],dict(size=33,delayMs=-400,skipIntro=True,skipCredits=False))
+        self.call("stop")
+
+    def test_auto_quality_requires_consent_and_obeys_limit(self):
+        self.policy.update(EnableVideoPlaybackTranscoding=True,EnableAudioPlaybackTranscoding=True,RemoteClientBitrateLimit=4000000)
+        self.movie["MediaSources"][0]["Bitrate"]=16000000
+        params=dict(itemId="abc",quality="auto")
+        self.assertIn("error",self.call("play",params))
+        self.assertFalse(getattr(self,"probed",False))
+        result=self.call("play",dict(params,confirmed=True))["result"]
+        self.assertTrue(result["autoQuality"])
+        self.assertTrue(self.probed)
+        self.assertIn(result["quality"],["480p","720p"])
+        self.assertLessEqual(result["diagnostics"]["targetBps"],4000000)
+        self.call("stop")
 
     def test_volume_is_per_title_and_survives_restart(self):
         self.item_overrides={"def":dict(self.movie, Id="def", Type="Episode")}
@@ -2497,9 +2595,9 @@ class ProtocolTest(unittest.TestCase):
         self.prepare_stored_preferences()
         p=self.call("profile",{"action":"get"})["result"]
         self.assertEqual(p["clientSettings"]["defaultVolume"],80)
-        self.assertEqual(len(p["clientSettingsFields"]),26)
+        self.assertEqual(len(p["clientSettingsFields"]),35)
         self.assertTrue(p["clientSettings"]["autoplayNext"])
-        self.assertEqual({f["section"] for f in p["clientSettingsFields"]},{4,5,6,7,8})
+        self.assertEqual({f["section"] for f in p["clientSettingsFields"]},{4,5,6,7,8,9})
         self.assertEqual(self.call("status")["result"]["clientSettings"],p["clientSettings"])
         self.assertFalse(list((Path(self.directory.name)/"data/finarchy").glob("settings-*.json")))
         self.assertEqual(self.writes,[])
@@ -2881,6 +2979,64 @@ class ProtocolTest(unittest.TestCase):
         self.movie.update(Type="Movie",ParentIndexNumber=3,IndexNumber=1)
         self.assertIsNone(self.call("library",{"parentId":"aaa"})["result"]["items"][0]["episodeCode"])
         self.assertFalse(self.writes)
+
+    def test_cinema_edition_rechecks_source_and_keeps_paths_private(self):
+        self.movie["MediaSources"].append(dict(Id="def",Name="Extended",Container="mkv",
+            Path="/private/film",RunTimeTicks=1230000000,MediaStreams=[
+                dict(Type="Video",Height=2160,Codec="hevc"),
+                dict(Type="Subtitle",Index=7,Codec="subrip",DisplayTitle="Version two")]))
+        choice={"itemId":"abc","editionId":"def"}
+        detail=self.call("details",choice)["result"]
+        self.assertEqual(detail["editions"][1]["label"],"Extended · 2160p")
+        self.assertEqual((detail["container"],detail["subtitles"][0]["index"]),("mkv",7))
+        self.assertNotIn("/private",json.dumps(detail))
+        self.assertIn("error",self.call("play",dict(choice,subtitleIndex=2)))
+        play=self.call("play",dict(choice,subtitleIndex=7))["result"]
+        self.assertEqual((play["editionId"],play["durationMs"]),("def",123000))
+        self.local_media(play["url"])
+        self.assertEqual(parse_qs(urlsplit(self.requests[-1]).query)["mediaSourceId"],["def"])
+        self.call("stop")
+        self.movie["MediaSources"].pop()
+        for action in ("play","details"):
+            self.assertIn("error",self.call(action,choice))
+
+    def test_cinema_related_titles_and_attributed_scores(self):
+        self.spotlight=[]
+        self.movie["ImageTags"]["Logo"]="logo"
+        self.movie["ProviderRatings"]={"Imdb":8.4,"Tmdb":11,"RottenTomatoes":82}
+        detail=self.call("details",{"itemId":"abc"})["result"]
+        self.assertEqual([r["name"] for r in detail["ratings"]],["IMDb","Rotten Tomatoes"])
+        self.assertEqual(detail["people"][0]["id"],"ddd")
+        self.assertNotIn("test-token",detail["logo"])
+        self.assertIn("/Items/abc/Images/Logo?",detail["logo"])
+        self.related=[self.movie,dict(Id="def",Name="Other",Type="Movie"),dict(Id="DEF",Type="Movie"),
+                      dict(Id="abc?token",Type="Series"),dict(Id="bbb",Type="Episode")]
+        for p in ({"itemId":"abc"},{"itemId":"abc","personId":"ddd"}):
+            titles=self.call("relatedTitles",p)["result"]["items"]
+            self.assertEqual([r["id"] for r in titles],["def"])
+        self.assertIn("PersonIds=ddd",self.requests[-1])
+        self.assertIn("error",self.call("relatedTitles",dict(itemId="abc",personId="ddd&UserId=bbb")))
+        self.assertFalse(self.writes)
+
+    def test_cinema_preview_uses_only_local_trailers_and_never_reports(self):
+        params=dict(itemId="abc")
+        self.local_trailers=[dict(Type="Movie",Id="def",MediaType="Video")]
+        self.assertIn("error",self.call("preview",params))
+        self.local_trailers[0].update(Type="Trailer",Path="https://invalid.invalid/not-used")
+        self.policy["EnableMediaPlayback"]=False
+        self.assertIn("error",self.call("preview",params))
+        self.policy["EnableMediaPlayback"]=True
+        url=self.call("preview",params)["result"]["url"]
+        self.assertEqual(self.local_media(url),b"fixture")
+        self.assertEqual(self.requests[-1],"/Videos/def/stream?static=true")
+        self.call("closePreview",dict(url=url))
+        self.local_media(url,404)
+        self.assertFalse(self.session_reports)
+        play=self.call("play",params)["result"]
+        self.assertIn("error",self.call("preview",params))
+        self.call("closePreview",dict(url=url))
+        self.local_media(play["url"])
+        self.call("stop")
 
     def test_details_and_series_children(self):
         self.profile_user["Id"]="abcdef"

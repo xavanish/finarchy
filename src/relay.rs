@@ -15,6 +15,8 @@ use std::{
 use url::Url;
 
 struct Account {
+    cache: Mutex<crate::art_cache::Cache>,
+    adaptive: AtomicBool,
     server: String,
     user: String,
     token: String,
@@ -70,17 +72,39 @@ fn server() -> Option<&'static Relay> {
             .timeout_connect(Duration::from_secs(8))
             .timeout_read(Duration::from_secs(30))
             .timeout_write(Duration::from_secs(8)).build();
-        // Fixed pool bounds sockets, reads and work even on hostile local input.
+        // Slow artwork must not occupy the workers accepting video seeks or
+        // playlist reads. Queue only authenticated, already parsed requests.
+        let (images,queue)=std::sync::mpsc::sync_channel::<(TcpStream,Request)>(16);
+        let queue=Arc::new(Mutex::new(queue));
+        for _ in 0..6 {
+            let queue=queue.clone();
+            std::thread::Builder::new().spawn(move ||loop {
+                let job=queue.lock().unwrap().recv();
+                let Ok((mut client,request))=job else {break};
+                if let Some(relay)=server(){
+                    let _=relay.send(&mut client,request);
+                }
+            }).ok()?;
+        }
         let listener = Arc::new(listener);
-        for _ in 0..12 {
+        for _ in 0..6 {
             let socket = listener.clone();
+            let images=images.clone();
             std::thread::Builder::new().spawn(move || {
                 while let Ok((mut client, _)) = socket.accept() {
                     if client.set_read_timeout(Some(Duration::from_secs(4))).is_err()
                         || client.set_write_timeout(Some(Duration::from_secs(30))).is_err() {continue}
                     if let Some(relay) = server() {
                         if let Some(request) = relay.request(&mut client) {
-                            let _ = relay.send(&mut client,request);
+                            if request.play.is_none(){
+                                if let Err(e)=images.try_send((client,request)){
+                                    use std::sync::mpsc::TrySendError::{Full,Disconnected};
+                                    let (Full((mut client,_))|Disconnected((mut client,_)))=e;
+                                    let _=client.write_all(b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                                }
+                            } else {
+                                let _ = relay.send(&mut client,request);
+                            }
                         } else {
                             let _ = client.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
                         }
@@ -110,7 +134,10 @@ pub fn update(state: &State) {
         else {
             return;
         };
+        let settings = crate::client_settings::load(state).unwrap_or_default();
         *current = Some(Arc::new(Account {
+            adaptive: AtomicBool::new(settings["artQuality"] != "High"),
+            cache: Mutex::new(crate::art_cache::Cache::new(state, &settings)),
             server: state.config.server.clone(),
             user: state.config.user_id.clone(),
             token: state.token.clone().unwrap_or_default(),
@@ -120,6 +147,37 @@ pub fn update(state: &State) {
     }
 }
 
+fn account_for(state: &State) -> Option<Arc<Account>> {
+    server()?
+        .account
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|a| a.matches(state))
+        .cloned()
+}
+pub fn adaptive(state: &State) -> bool {
+    account_for(state).is_some_and(|a| a.adaptive.load(Ordering::Relaxed))
+}
+pub fn configure(state: &State, settings: &crate::Value) {
+    if let Some(account) = account_for(state) {
+        account
+            .adaptive
+            .store(settings["artQuality"] != "High", Ordering::Relaxed);
+        let mut cache = account.cache.lock().unwrap();
+        let mut fresh = crate::art_cache::Cache::new(state, settings);
+        fresh.generation = cache.generation + 1;
+        *cache = fresh;
+    }
+}
+pub fn cache_info(state: &State, clear: bool) -> Result<crate::Value, String> {
+    let account = account_for(state).ok_or("Sign in first.")?;
+    let mut cache = account.cache.lock().unwrap();
+    if clear {
+        cache.clear()
+    }
+    Ok(cache.stats())
+}
 pub fn image(state: &State, path: &str) -> String {
     let Some(relay) = server() else {
         return String::new();
@@ -155,9 +213,22 @@ pub fn prepare(state: &State, raw: String) -> Result<Playback, String> {
 }
 
 pub fn activate(play: Playback) -> String {
+    stop();
     let first = play.first.clone();
     *server().unwrap().playing.lock().unwrap() = Some(Arc::new(play));
     first
+}
+
+// A late dialog close cannot revoke a replacement route.
+pub fn close_preview(url: &str) {
+    if let Some(Some(relay)) = SERVER.get() {
+        let mut slot = relay.playing.lock().unwrap();
+        if slot.as_ref().is_some_and(|p| p.first == url) {
+            if let Some(play) = slot.take() {
+                play.valid.store(false, Ordering::Release)
+            }
+        }
+    }
 }
 
 pub fn stop() {
@@ -384,6 +455,27 @@ impl Relay {
         if !req.valid() {
             return client.write_all(bad);
         }
+        let cache_generation = if req.play.is_none()
+            && !req.head
+            && req.range.is_none()
+            && req
+                .url
+                .query_pairs()
+                .any(|(k, v)| k == "tag" && !v.is_empty())
+        {
+            let mut cache = req.account.cache.lock().unwrap();
+            if let Some((kind, body)) = cache.get(req.url.as_str()) {
+                drop(cache);
+                if !req.valid() {
+                    return client.write_all(bad);
+                }
+                write!(client,"HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n",body.len())?;
+                return client.write_all(&body);
+            }
+            cache.enabled().then_some(cache.generation)
+        } else {
+            None
+        };
         let response=match upstream.call(){
             Ok(r) if matches!(r.status(),200|206) && req.valid()=>r,
             Err(ureq::Error::Status(416,_))=>return client.write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"),
@@ -462,6 +554,22 @@ impl Relay {
         if req.head {
             return Ok(());
         }
+        let length = response
+            .header("Content-Length")
+            .and_then(|v| v.parse::<usize>().ok());
+        let mut cached = cache_generation
+            .filter(|_| {
+                response.status() == 200
+                    && response.header("Content-Range").is_none()
+                    && !response.all("Cache-Control").iter().any(|v| {
+                        v.split(',').any(|directive| {
+                            let d = directive.trim().to_ascii_lowercase();
+                            d == "no-store" || d.starts_with("no-cache") || d == "max-age=0"
+                        })
+                    })
+                    && length.is_none_or(|n| n <= 4 << 20)
+            })
+            .map(|g| (g, kind.to_string(), Vec::new()));
         let mut reader =
             response
                 .into_reader()
@@ -473,6 +581,22 @@ impl Relay {
                 break;
             }
             client.write_all(&buffer[..n])?;
+            if let Some((_, _, bytes)) = &mut cached {
+                if bytes.len() + n <= 4 << 20 {
+                    bytes.extend_from_slice(&buffer[..n])
+                } else {
+                    cached = None
+                }
+            }
+        }
+        if let Some((generation, kind, bytes)) =
+            cached.filter(|(_, _, b)| req.valid() && length.is_none_or(|n| n == b.len()))
+        {
+            req.account
+                .cache
+                .lock()
+                .unwrap()
+                .insert(req.url.to_string(), kind, bytes, generation);
         }
         Ok(())
     }

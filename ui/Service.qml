@@ -58,6 +58,7 @@ Item {
   property int _brandingRetries: 0
   property bool _brandingRetryPending: false
   onWindowOpenChanged: {
+    if (!windowOpen) closePreview()
     if(windowOpen && configured && !serverBranding.logo)refreshBranding()
     if(!windowOpen)invalidateDashboardScanStatus(false)
     else if(dashboardOpen && configured && account.administrator===true)refreshDashboardScanStatus()
@@ -192,6 +193,62 @@ Item {
   property string nextUpHomeError: ""
   property var sections: []
   property int _homeGeneration: 0
+  property int _inFlightHome: -1
+  property int _priorityGeneration: 0
+  property int _earlyHome: -1
+  property int homeMs: 0
+  property real homeScrollY: 0
+  property var _recentPages: []
+  property var detailPositions: ({})
+  readonly property string browsingScope: JSON.stringify([configured,server,userId,temporaryConnectionId])
+  onBrowsingScopeChanged: {
+    _recentPages=[]
+    detailPositions=({})
+    homeMs=0
+    homeScrollY=0
+    ++_priorityGeneration
+  }
+  function rememberPage(key,data) {
+    var pages=_recentPages.filter(p=>p.key!==key && p.expires>Date.now())
+    pages.push({key:key,data:data,expires:Date.now()+60000})
+    _recentPages=pages.slice(-16)
+  }
+  function cachedPage(key) {
+    return _recentPages.find(p=>p.key===key && p.expires>Date.now())?.data
+  }
+  function relatedTitles(params,callback) {
+    var key="related:"+params.itemId+":"+(params.personId || "")
+    var cached=cachedPage(key), scope=browsingScope, generation=_detailGeneration
+    if(cached){callback(cached,"");return}
+    call("relatedTitles",params,function(data,error){
+      if(scope!==root.browsingScope)return
+      if(!error && generation===root._detailGeneration)root.rememberPage(key,data)
+      callback(data,error)
+    })
+  }
+  function applyPriority(result) {
+    root.continueItems=result.continue || []
+    root.nextUpHomeCount=Number(result.nextUpCount || 0)
+    root.nextUpHomeItems=Array.isArray(result.nextUp) ? result.nextUp : []
+    root.nextUpHomeError=String(result.nextUpError || "")
+  }
+  Timer {
+    interval:300000
+    repeat:true
+    running:root.windowOpen && root.configured && root.clientSettings?.backgroundRefresh!==false
+      && !root.serverBusy && !root.profileOpen && !root.dashboardOpen && !root.detail
+      && !root.libraryPath.length && !root.searchOpen && !root.previewUrl
+      && (!root.playing || root.clientSettings?.prioritizePlayback===false)
+    onTriggered:if(!root.loading && !root.suggestionsBusy)root.refreshPriority()
+  }
+  function refreshPriority(){
+    if(!configured || (playing && clientSettings?.prioritizePlayback!==false))return
+    var seq=++_priorityGeneration, scope=browsingScope
+    call("home",{priorityOnly:true},function(result,error){
+      if(seq!==root._priorityGeneration || scope!==root.browsingScope || error)return
+      root.applyPriority(result)
+    })
+  }
   property var libraryItems: []
   property var libraryPath: []
   property int libraryTotal: 0
@@ -203,6 +260,60 @@ Item {
   property int _browseGeneration: 0
   property int _playGeneration: 0
   property int _detailGeneration: 0
+  property int _previewGeneration: 0
+  property bool previewLoading: false
+  property string previewUrl: ""
+  function closePreview() {
+    ++root._previewGeneration
+    root.previewLoading=false
+    var url=root.previewUrl
+    root.previewUrl=""
+    if (url) call("closePreview",{url:url},function(){})
+  }
+  function openPreview() {
+    var item=root.detail
+    if (!item?.localTrailer || root.playing || root.previewLoading || root.previewUrl || !root.windowOpen) return
+    var generation=++root._previewGeneration, server=root.server, user=root.userId
+    root.previewLoading=true
+    root.lastError=""
+    call("preview",{itemId:item.id},function(result,error) {
+      if (generation!==root._previewGeneration || root.detail?.id!==item.id || server!==root.server
+          || user!==root.userId || root.playing || !root.windowOpen) {
+        if (result?.url) call("closePreview",{url:result.url},function(){})
+        if (generation===root._previewGeneration) root.previewLoading=false
+        return
+      }
+      root.previewLoading=false
+      if (error || !/^http:\/\/127\.0\.0\.1:\d+\/play\/[0-9a-f]{64}$/.test(result?.url || "")) {
+        root.lastError=qsTr("Could not open the local trailer.")
+        return
+      }
+      root.previewUrl=result.url
+    })
+  }
+  function detailsParams(id) {
+    var p={itemId:id}
+    if (root.detail?.id===id && root.detail.editionId) p.editionId=root.detail.editionId
+    return p
+  }
+  function chooseEdition(id) {
+    var previous=root.detail
+    if (!previous || root.detailLoading || previous.editionId===id || !previous.editions?.some(e=>e.id===id)) return
+    var generation=++root._detailGeneration, server=root.server, user=root.userId
+    root.detailLoading=true
+    root.lastError=""
+    call("details",{itemId:previous.id,editionId:id},function(result,error){
+      if (generation!==root._detailGeneration || root.detail?.id!==previous.id || server!==root.server || user!==root.userId) return
+      root.detailLoading=false
+      if (error || result?.editionId!==id) {
+        root.lastError=qsTr("This edition is unavailable. Reopen details to refresh.")
+        root.detail=Object.assign({},previous)
+        return
+      }
+      root.detail=result
+      root.selectedSubtitle=result.selectedSubtitle ?? -1
+    })
+  }
   property var detail: null
   property var detailHistory: []
   property bool detailLoading: false
@@ -252,6 +363,11 @@ Item {
       return
     }
 
+    if (message.method === "home.priority" && root.configured && message.params?.generation===root._homeGeneration
+        && root._inFlightHome===root._homeGeneration && root._earlyHome!==root._homeGeneration) {
+      root._earlyHome=root._homeGeneration
+      root.applyPriority(message.params)
+    }
     if (message.method === "syncplay") watchGroup.receive(message.params || {})
     if (message.method === "offline.changed") offlineStore.changed(message.params || {})
     if (message.method === "task.finished") {
@@ -311,6 +427,12 @@ Item {
       root.clientSettingsError = root.configured ? String(status.clientSettingsError || "") : ""
     }
     if (accountChanged) {
+      root.closePreview()
+      ++root._detailGeneration
+      root.detail=null
+      root.detailHistory=[]
+      root.detailLoading=false
+      root.selectedSubtitle=-1
       root.advancedOpening = false
       root.interruptedPlayback = null
       root._userDataGeneration++; root.userDataLoading=false
@@ -1035,23 +1157,27 @@ Item {
       if (error) { root.profileError = error; if(action === "configuration.save" || action === "client.save") root.profilePreferencesNeedsRefresh = true; return }
       if (action === "client.save" && result.clientSettings) {
         root.clientSettings = result.clientSettings
-        refreshSuggestions()
+        if(args.changes.showRecent!==undefined || args.changes.artQuality!==undefined)root.refresh(true)
+        else refreshSuggestions()
       }
       root.profileNotice = action === "client.save" ? qsTr("Finarchy-only settings saved on this device.") : action === "configuration.save" ? qsTr("Stored preferences saved.") : action === "policy.save" ? qsTr("Account permissions saved.") : action === "password.change" ? qsTr("Password changed.") : action === "password.reset" ? qsTr("Account password removed.") : qsTr("Profile picture updated.")
       refreshProfile()
     })
   }
 
-  function refresh() {
+  function refresh(force) {
+    if(!force && root.configured && root._inFlightHome===root._homeGeneration)return
     if(root.configured && root.windowOpen)root.inboxRequest("refresh")
     if (!root.configured) { root._homeGeneration++;root.continueItems = [];root.nextUpHomeItems=[];root.nextUpHomeError="";root.sections = []; return }
     refreshSuggestions()
     root.loading = true
     var generation=++root._homeGeneration
+    root._inFlightHome=generation
+    var started=Date.now(), priority=++root._priorityGeneration
     var serverAtRequest=root.server, userAtRequest=root.userId
-    root.nextUpHomeItems=[];root.nextUpHomeError=""
-    call("home", { limit: 12 }, function (result, error) {
+    call("home", { limit: 12, generation:generation }, function (result, error) {
       if(generation!==root._homeGeneration || !root.configured || root.server!==serverAtRequest || root.userId!==userAtRequest) return
+      root._inFlightHome=-1
       root.loading = false
       if (error) {
         // A rejected token means the saved session is gone: go back to the
@@ -1070,10 +1196,8 @@ Item {
         return
       }
       root.lastError = ""
-      root.continueItems = (result && result.continue) ? result.continue : []
-      root.nextUpHomeCount = Number(result.nextUpCount || 0)
-      root.nextUpHomeItems = (result && Array.isArray(result.nextUp)) ? result.nextUp : []
-      root.nextUpHomeError = String((result && result.nextUpError) || "")
+      root.homeMs=Math.max(0,Date.now()-started)
+      if(root._earlyHome!==generation && priority===root._priorityGeneration)root.applyPriority(result)
       root.sections = (result && result.libraries) ? result.libraries : []
     })
   }
@@ -1095,7 +1219,7 @@ Item {
   }
   function refreshSuggestions() {
     resetSuggestions()
-    if(!root.configured || !root.windowOpen)return
+    if(!root.configured || !root.windowOpen || (root.playing && root.clientSettings?.prioritizePlayback!==false))return
     var generation=root._suggestionsGeneration,server=root.server,user=root.userId,connection=root.temporaryConnectionId
     root.suggestionsBusy=true
     call("recommendations",{},function(result,error){
@@ -1142,6 +1266,9 @@ Item {
   }
 
   function homeView() {
+    root.detailPositions=({})
+    root.homeScrollY=0
+    closePreview()
     root.cancelNextUp()
     root.clearSearch()
     root._detailGeneration += 1
@@ -1194,6 +1321,14 @@ Item {
     property var pending: null
     onTriggered: root.flushVolume()
   }
+  function choosePlayerSetting(sessionId, key, value) {
+    if (root.temporaryConnectionId || !sessionId || root.playing?.playSessionId !== sessionId) return
+    var server = root.server, user = root.userId
+    call("rememberPlayerChoice", {playSessionId:sessionId, key:key, value:value}, function(result,error) {
+      if (error && server===root.server && user===root.userId)
+        root.notice=qsTr("Could not save player preference: %1").arg(error)
+    })
+  }
   function chooseVolume(sessionId, level) {
     if (root.temporaryConnectionId || !root.playing || root.playing.playSessionId !== sessionId
         || !Number.isFinite(level)) return
@@ -1235,27 +1370,35 @@ Item {
 
   function inspect(item) {
     if (!item) return
+    closePreview()
     root.cancelNextUp()
     if (item.isFolder && item.type !== "Series" && item.type !== "Season") {
       browse(item, false)
       return
     }
-    if (root.detail) root.detailHistory = root.detailHistory.concat([root.detail])
-    root.detail = item
+    if (root.detail) root.detailHistory = root.detailHistory.concat([root.detail]).slice(-24)
+    var cached=root.cachedPage("details:"+item.id)
+    root.detail = cached ? Object.assign({},item,cached) : item
     root.detailLoading = true
     root.selectedSubtitle = -1
     root.lastError = ""
     var generation = ++root._detailGeneration
+    var server=root.server, user=root.userId
     call("details", {itemId: item.id}, function(result, error) {
-      if (generation !== root._detailGeneration) return
+      if (generation !== root._detailGeneration || root.detail?.id!==item.id || server!==root.server || user!==root.userId) return
       root.detailLoading = false
-      if (error) { root.lastError = error; return }
+      if (error) { root.detail=item;root.lastError = error; return }
+      var preview={}
+      for(var key of ["logo","images","backdropImages","overview","genres","people","ratings","communityRating","criticRating","year","runtimeTicks"])
+        if(result[key]!==undefined)preview[key]=result[key]
+      root.rememberPage("details:"+item.id,preview)
       root.detail = result
       root.selectedSubtitle = Number.isInteger(result.selectedSubtitle) ? result.selectedSubtitle : -1
     })
   }
 
   function backDetails() {
+    closePreview()
     root.cancelNextUp()
     root._detailGeneration += 1
     root.detailLoading = false
@@ -1280,6 +1423,7 @@ Item {
       if (generation !== root._userDataGeneration || !root.configured || server !== root.server || user !== root.userId) return
       root.userDataLoading = false
       if (error) { root.lastError = error; return }
+      root._recentPages=[]
       function update(item) {
         if (!item) return item
         var changes = {}
@@ -1380,22 +1524,23 @@ Item {
   }
 
   function actionSaved(message, keepOpen) {
+    root._recentPages=[]
     root.notice = message || "Changes saved."
     var id = root.actionItem ? root.actionItem.id : ""
     if (root.actionLibraryContext) {
       loadLibraries(id)
       if (!keepOpen) closeItemAction()
-      root.refresh()
+      root.refresh(true)
       return
     }
     if (root.detail && root.detail.id === id) {
       var generation = root._detailGeneration
-      call("details", {itemId: id}, function(result, error) {
+      call("details", detailsParams(id), function(result, error) {
         if (!error && generation === root._detailGeneration && root.detail && root.detail.id === id) root.detail = result
       })
     }
     if (!keepOpen) closeItemAction()
-    refresh()
+    refresh(true)
   }
 
   function loadSubtitle(index, callback) {
@@ -1410,6 +1555,7 @@ Item {
 
   function play(item, fromStart, options) {
     if (!item || root.backendActionPending) return
+    closePreview()
     if (watchGroup.active && !(options && options.together)) return
     if (root.interruptedPlayback && (fromStart || item.id !== root.interruptedPlayback.item.id))
       root.interruptedPlayback = null
@@ -1426,6 +1572,10 @@ Item {
     var quality=options&&options.quality || root.playbackQuality
     var params={itemId:item.id,title:item.title,fromStart:fromStart===true,quality:quality,confirmed:quality!=="direct"}
     if (options && options.together) params.together = true
+    if (!params.together && !local && ["Series","Season"].indexOf(item.type)===-1) {
+      var edition=options?.editionId || (root.detail?.id===item.id ? root.detail.editionId : "")
+      if (edition) params.editionId=edition
+    }
     if (options && (options.inheritVolume || options.expectedSeriesId)) params.inheritVolume = true
     if(options && options.subtitleIndex!==undefined)params.subtitleIndex=options.subtitleIndex
     // Let the backend select from the resolved episode rather than passing
@@ -1458,7 +1608,7 @@ Item {
       // Jellyfin can discard early progress under its resume policy. Only the
       // explicit interrupted Resume can use the local sample, and a server
       // resume position always takes precedence.
-      if (options && options.interruptedPosition > 0 && result.playMethod === "DirectPlay"
+      if (options && options.interruptedPosition > 0 && !result.offline
           && result.positionMs === 0 && (!result.durationMs || options.interruptedPosition < result.durationMs))
         result.positionMs = options.interruptedPosition
       if(options && options.startMuted!==undefined)result.startMuted=options.startMuted===true
@@ -1500,7 +1650,7 @@ Item {
     root.play(item, false, {
       expectedSeriesId: session.seriesId,
       keepFullscreen: true,
-      quality: session.quality || "direct",
+      quality: session.autoQuality ? "auto" : session.quality || "direct",
       startVolume: typeof sample.restoreVolume === "number" ? sample.restoreVolume : sample.volume,
       startMuted: sample.userMuted === true
     })
@@ -1511,7 +1661,7 @@ Item {
     if(root._nextUpContext && root._nextUpContext.playSessionId===session.playSessionId)return
     var audioState=sample && sample.playSessionId===session.playSessionId?sample:root._playbackSample && root._playbackSample.playSessionId===session.playSessionId?root._playbackSample:null
     root._nextUpGeneration++;root.nextUpOpen=true;root.nextUpBusy=false;root.nextUpItem=null;root.nextUpError=""
-    root._nextUpContext={itemId:session.itemId,playSessionId:session.playSessionId,server:root.server,user:root.userId,quality:session.quality || "direct",startVolume:audioState?(typeof audioState.restoreVolume==="number"?audioState.restoreVolume:audioState.volume):undefined,startMuted:!!(audioState && audioState.userMuted===true)}
+    root._nextUpContext={itemId:session.itemId,playSessionId:session.playSessionId,server:root.server,user:root.userId,quality:session.autoQuality ? "auto" : session.quality || "direct",startVolume:audioState?(typeof audioState.restoreVolume==="number"?audioState.restoreVolume:audioState.volume):undefined,startMuted:!!(audioState && audioState.userMuted===true)}
     root.nextUpCountdown=root.clientSettings.autoplayNext===true?15:-1
     root._nextUpDeadline=root.nextUpCountdown>=0?Date.now()+15000:0
     root.loadNextUp()
@@ -1615,11 +1765,33 @@ Item {
 
   function refreshPlaybackData(itemId) {
     if(!root.configured) return
-    refresh()
-    if(root.detail && root.detail.id === itemId) {
-      var generation=root._detailGeneration
-      call("details",{itemId:itemId},function(result,error) {
-        if(!error && generation===root._detailGeneration && root.detail && root.detail.id===itemId) root.detail=result
+    root._recentPages=[]
+    if(root._inFlightHome===root._homeGeneration)root.refresh(true)
+    else root.refreshPriority()
+    var matches=function(item){return item && item.id===itemId}
+    var contains=function(item){return matches(item) || (item?.children || []).some(matches)}
+    if(contains(root.detail) || root.detailHistory.some(contains) || root.sections.some(s=>(s.items || []).some(matches))
+        || root.searchItems.some(matches) || ["favorites","recommended","because","unwatched"].some(k=>(root.homeSuggestions[k] || []).some(matches))) {
+      var generation=root._detailGeneration, scope=root.browsingScope, seq=root._priorityGeneration
+      call("details",detailsParams(itemId),function(result,error) {
+        if(error || !result || result.id!==itemId || scope!==root.browsingScope || seq!==root._priorityGeneration)return
+        function patch(item){
+          if(matches(item))return Object.assign({},item,{played:result.played,progress:result.progress,
+            positionTicks:result.positionTicks,minutesLeft:result.minutesLeft})
+          if((item?.children || []).some(matches))return Object.assign({},item,{children:item.children.map(patch)})
+          return item
+        }
+        if(generation===root._detailGeneration && matches(root.detail))root.detail=result
+        else if(root.detail)root.detail=patch(root.detail)
+        root.detailHistory=root.detailHistory.map(patch)
+        if(root.searchItems.some(matches))root.searchItems=root.searchItems.map(patch)
+        if(root.sections.some(s=>(s.items || []).some(matches)))root.sections=root.sections.map(s=>
+          (s.items || []).some(matches) ? Object.assign({},s,{items:s.items.map(patch)}) : s)
+        var suggestions=Object.assign({},root.homeSuggestions)
+        for(var key of ["favorites","recommended","because","unwatched"])
+          if((suggestions[key] || []).some(matches))suggestions[key]=suggestions[key].map(patch)
+            .filter(i=>key==="favorites" || !i.played)
+        root.homeSuggestions=suggestions
       })
     }
     if(root.libraryPath.length>0) {
@@ -1632,6 +1804,7 @@ Item {
     var item={id:root.playing.itemId,title:root.playing.title};root.playbackQuality=quality
     root._playbackSample=sample
     var options={keepFullscreen:true,quality:quality,audioIndex:audioIndex,startPaused:sample.paused,startVolume:typeof sample.restoreVolume==="number"?sample.restoreVolume:sample.volume,startMuted:sample.userMuted===true,subtitleIndex:sample.subtitleIndex}
+    options.editionId=root.playing.editionId
     root.stop({keepFullscreen:true})
     root.transitionMessage=qsTr("Applying playback quality…")
     root.play(item,false,options)
@@ -1643,7 +1816,7 @@ Item {
     root.stop(Object.assign({}, sample, {failed: true}))
     root.interruptedPlayback = {
       item: {id: session.itemId, title: session.title},
-      options: {quality: "direct", subtitleIndex: sample.subtitleIndex, audioIndex: sample.audioIndex,
+      options: {editionId:session.editionId,quality: session.autoQuality ? "auto" : session.quality || "direct", subtitleIndex: sample.subtitleIndex, audioIndex: sample.audioIndex,
         startMuted: sample.userMuted, startVolume: sample.restoreVolume, interruptedPosition: sample.positionMs}
     }
   }
@@ -1763,7 +1936,7 @@ Item {
       root.call("status", {}, function (result, error) {
         if (error) { root.lastError = error; return }
         root.applyStatus(result)
-        root.refresh()
+        if(root.windowOpen)root.refresh()
       })
     }
     onExited: function(exitCode, exitStatus) {

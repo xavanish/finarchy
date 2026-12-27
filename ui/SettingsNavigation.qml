@@ -19,7 +19,7 @@ Column {
   }
   NavigationGroup {
     title: qsTr("ON THIS DEVICE")
-    entries: [{tab:4,label:qsTr("Display")},{tab:5,label:qsTr("Home")},{tab:6,label:qsTr("Playback")},{tab:7,label:qsTr("Subtitles")},{tab:8,label:qsTr("Controls")}]
+    entries: [{tab:4,label:qsTr("Display")},{tab:5,label:qsTr("Home")},{tab:6,label:qsTr("Playback")},{tab:7,label:qsTr("Subtitles")},{tab:8,label:qsTr("Controls")},{tab:9,label:qsTr("Performance")}]
   }
   NavigationGroup {
     title: qsTr("SERVER ADMINISTRATION")

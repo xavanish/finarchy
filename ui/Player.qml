@@ -21,7 +21,7 @@ Rectangle {
     else controlsIdle.stop()
   }
   function hideControls() {
-    if (!fullscreen) return
+    if (!fullscreen || toolsPopup.visible) return
     controlsAwake = false
     subtitleSelector.popup.close()
     audioSelector.popup.close()
@@ -128,9 +128,15 @@ Rectangle {
     if (reconnecting) return
     revealControls()
     var track=((session || {}).audioTracks || []).find(t=>t.index===index)
-    if(track && track.available!==false && session && session.playMethod==="Transcode"){audioError="";service.changePlaybackOptions(session.quality || "direct",index,sample());return}
+    if(track && track.available!==false && session && session.playMethod==="Transcode"){
+      audioError=""
+      service.choosePlayerSetting(session.playSessionId,"audio",index)
+      service.changePlaybackOptions(session.autoQuality ? "auto" : session.quality || "direct",index,sample())
+      return
+    }
     if(!track || track.available===false || track.nativeIndex<0 || track.nativeIndex>=media.audioTracks.length){audioError=qsTr("This audio track is not available in the current stream.");return}
     audioError="";requestedAudio=index;media.activeAudioTrack=track.nativeIndex;root.syncAudio();audioReport.restart()
+    if (session) service.choosePlayerSetting(session.playSessionId,"audio",index)
     root.forceActiveFocus()
   }
   function initializeAudio(reapply) {
@@ -149,7 +155,41 @@ Rectangle {
   property string subtitleError: ""
   property var cues: []
   property var cueMaxEnd: []
-  readonly property string captionText: captionAt(media.position)
+  readonly property string captionText: captionAt(media.position - tools.delayMs)
+  readonly property alias playbackTools: tools
+  readonly property alias playbackPopup: toolsPopup
+  Controls.Popup {
+    id: toolsPopup
+    anchors.centerIn: parent
+    width: Math.min(root.width - Style.space(20),Style.space(540))
+    height: Math.min(root.height - Style.space(20),toolColumn.height + 2*padding)
+    padding:Style.space(16)
+    modal:true; focus:true
+    background:Rectangle {color:Commons.Color.background; radius:Style.space(12); border.color:Commons.Color.popups.border}
+    onOpened:root.revealControls()
+    onClosed:{root.forceActiveFocus();root.revealControls()}
+    contentItem:Flickable {
+      clip:true; contentHeight:toolColumn.height
+      boundsBehavior:Flickable.StopAtBounds
+      Column {
+        id:toolColumn
+        width:toolsPopup.availableWidth
+        spacing:Style.space(12)
+        Button {text:qsTr("Done");bordered:true;onClicked:toolsPopup.close()}
+        PlaybackTools {
+          id:tools
+          width:parent.width
+          service:root.service
+          session:root.session
+          audioIndex:root.selectedAudio
+          nativeCaptions:media.activeSubtitleTrack>=0
+          resolution:video.videoSink.videoSize.width>0 ? video.videoSink.videoSize.width+"×"+video.videoSink.videoSize.height : ""
+          bufferStatus:root.reconnecting ? qsTr("Reconnecting…") : root.streamStalled ? qsTr("Stalled")
+            : qsTr("Buffer: %1%").arg(Math.round(media.bufferProgress*100))
+        }
+      }
+    }
+  }
   color: "black"
   focus: true
 
@@ -190,7 +230,7 @@ Rectangle {
     if(!resumeApplied || hasPlayed) return
     if(resumeTarget > 0 && !media.seekable) return
     if(resumeTarget > 0) {
-      if (directHttp) directSeekTarget = resumeTarget
+      if (recoverableHttp) directSeekTarget = resumeTarget
       media.setPosition(resumeTarget)
     }
     wantsPlayback = true
@@ -231,7 +271,7 @@ Rectangle {
   }
   property double hlsObservedPosition: -1
   property int hlsNoProgressTicks: 0
-  readonly property bool watchStreamProgress: !!session && session.playMethod === "Transcode" && reported && !pausePriming && !ending && media.playbackState === MediaPlayer.PlayingState
+  readonly property bool watchStreamProgress: !!session && session.playMethod === "Transcode" && reported && !pausePriming && !ending && !reconnecting && media.playbackState === MediaPlayer.PlayingState
   readonly property bool streamStalled: watchStreamProgress && hlsNoProgressTicks >= 10
   function resetStreamProgress() {hlsObservedPosition=-1;hlsNoProgressTicks=0}
   function observeStreamProgress(position) {
@@ -249,6 +289,8 @@ Rectangle {
 
   readonly property bool directHttp: !!session && session.playMethod === "DirectPlay"
     && /^https?:\/\//i.test(String(session.url))
+  readonly property bool recoverableHttp: directHttp || (!!session && session.playMethod==="Transcode"
+    && /^https?:\/\//i.test(String(session.url)) && !room)
   property bool wantsPlayback: false
   property bool stopping: false
   property double directPosition: -1
@@ -258,13 +300,13 @@ Rectangle {
   readonly property bool reconnecting: reconnectSample !== null
   property bool reopenAttempted: false
   property bool sourceCleared: false
-  readonly property bool directPlaybackEstablished: directHttp && directPosition > 0
+  readonly property bool directPlaybackEstablished: recoverableHttp && directPosition > 0
   readonly property bool watchDirectProgress: directPlaybackEstablished
     && wantsPlayback && !pausePriming && !ending && !reconnecting && !stopping
     && media.playbackState === MediaPlayer.PlayingState
 
   function observeDirectPosition(position) {
-    if (!directHttp || !hasPlayed || !wantsPlayback || pausePriming || ending || stopping
+    if (!recoverableHttp || !hasPlayed || !wantsPlayback || pausePriming || ending || stopping
         || reopenSource.running || sourceCleared
         || media.playbackState !== MediaPlayer.PlayingState || media.mediaStatus === MediaPlayer.EndOfMedia
         || position <= 0 || (durationMs > 0 && position >= durationMs)) return
@@ -281,6 +323,7 @@ Rectangle {
       initializeAudio(true)
       reconnectDeadline.stop()
       reconnectSample = null
+      retryCooldown.restart()
       report("progress")
     }
   }
@@ -305,6 +348,13 @@ Rectangle {
     reconnectDeadline.start()
   }
 
+  // Only re-arm after a minute of uninterrupted playback. Persistent failures
+  // still hand control back to the user instead of looping on a dead source.
+  Timer {
+    id: retryCooldown
+    interval: 60000
+    onTriggered: if (root.watchDirectProgress && Date.now()-root.directProgressAt<2000) root.reopenAttempted=false
+  }
   Timer {
     interval: 1000; repeat: true; running: root.watchDirectProgress
     onRunningChanged: if (running) root.directProgressAt = Date.now()
@@ -342,7 +392,7 @@ Rectangle {
     applySeek(target)
   }
   function applySeek(target) {
-    if (directHttp) {
+    if (recoverableHttp) {
       directSeekTarget = target
       directProgressAt = Date.now()
     }
@@ -526,6 +576,10 @@ Rectangle {
     onPositionChanged: {
       if(playbackState !== MediaPlayer.StoppedState)root.lastPosition=media.position
       root.observeDirectPosition(media.position)
+      var skip=tools.skipTarget(media.position,root.durationMs,root.hasPlayed && root.resumeApplied
+        && root.wantsPlayback && media.seekable && playbackState===MediaPlayer.PlayingState
+        && !root.pausePriming && !root.ending && !root.reconnecting && !root.stopping && root.directSeekTarget<0)
+      if (skip>=0) {root.applySeek(skip);return}
       root.updateNextUpPreview()
     }
     onPlaybackStateChanged: {
@@ -539,7 +593,7 @@ Rectangle {
         root.interruptedDirectPlayback()
         return
       }
-      root.service.lastError = "Playback failed: " + errorString
+      root.service.lastError = qsTr("Playback failed. Check your connection or try another quality.")
       root.service.stop({failed:true})
     }
   }
@@ -664,7 +718,7 @@ Rectangle {
       width: Math.min(implicitWidth, video.width - Style.space(56))
       text: root.captionText
       color: ({White:"white",Yellow:"yellow",Cyan:"cyan",Green:"#80ff80"})[root.preferences.subtitleColor] || "white"
-      font.pixelSize: Style.space(Math.max(12,Math.min(48,Number(root.preferences.subtitleSize)||24)))
+      font.pixelSize: Style.space(tools.captionSize)
       font.bold: root.preferences.subtitleBold !== false
       horizontalAlignment: Text.AlignHCenter
       style: Text.Outline
@@ -824,11 +878,18 @@ Rectangle {
       QualitySelector {
         id:qualitySelector
         visible:!root.room && !root.session?.offline
-        quality:(root.session || {}).quality || "direct"
+        quality:root.session?.autoQuality ? "auto" : (root.session || {}).quality || "direct"
         width:Math.min(parent.width,Style.space(360))
         enabled:root.controlsShown && !root.reconnecting
-        onQualityChosen:value=>{root.revealControls();if(value!==((root.session || {}).quality || "direct"))root.service.changePlaybackOptions(value,root.selectedAudio,root.sample())}
+        onQualityChosen:value=>{root.revealControls();if(value!==quality)root.service.changePlaybackOptions(value,root.selectedAudio,root.sample())}
         Keys.onPressed:event=>{root.revealControls();event.accepted=false}
+      }
+      Button {
+        objectName:"finarchyPlaybackOptions"
+        text:qsTr("Playback settings")
+        bordered:true
+        enabled:!root.reconnecting && !!root.session
+        onClicked:toolsPopup.open()
       }
       Button {
         visible:!!root.room

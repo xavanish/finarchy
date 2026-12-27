@@ -9,6 +9,7 @@ Rectangle {
   required property var entry
   property bool library: false
   property bool landscape: library
+  property bool artworkActive:true
   property var service: null
   signal activated()
   readonly property var preferences: service ? service.clientSettings || ({}) : ({})
@@ -25,7 +26,8 @@ Rectangle {
     id: artwork
     width: parent.width
     height: Style.space(card.landscape ? 141 : 231 * card.posterScale)
-    candidates: card.landscape && card.entry.landscapeImages && card.entry.landscapeImages.length
+    requestedWidth:card.preferences.artQuality==="High" ? 600 : card.landscape ? 512 : Math.ceil(320*card.posterScale)
+    candidates: !card.artworkActive ? [] : card.landscape && card.entry.landscapeImages && card.entry.landscapeImages.length
       ? card.entry.landscapeImages : card.entry.images || [card.entry.image || ""]
     Rectangle {
       anchors { left: parent.left; bottom: parent.bottom }

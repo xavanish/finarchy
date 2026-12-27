@@ -481,6 +481,7 @@ fn play(state: &mut State, path: &Path, from_start: bool) -> Result<Value, Strin
         item_id: info.id.clone(),
         title: info.title.clone(),
         media_source_id: info.source,
+        audio_tracks: info.audio_tracks.clone(),
         subtitles: info.subtitles.clone(),
         play_session_id: session.clone(),
         runtime_ticks: info.duration_ms.saturating_mul(10000),
@@ -491,7 +492,9 @@ fn play(state: &mut State, path: &Path, from_start: bool) -> Result<Value, Strin
         "url":url.as_str(),"positionMs":position,"durationMs":info.duration_ms,"playSessionId":session,
         "startVolume":crate::client_settings::volume(state, &info.id),
         "reportProgress":true,"playMethod":"Offline","quality":"direct","audioTracks":info.audio_tracks,
-        "defaultAudioIndex":info.default_audio,"subtitles":info.subtitles,"selectedSubtitle":selected}),
+        "playerChoices":crate::playback_choices::settings(state),
+        "defaultAudioIndex":crate::playback_choices::audio(state,&info.id,&info.audio_tracks).unwrap_or(info.default_audio),
+        "subtitles":info.subtitles,"selectedSubtitle":selected}),
     )
 }
 

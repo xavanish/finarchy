@@ -10,6 +10,7 @@ Column {
   property string pageRow: ""
   property string pageParentId: ""
   property bool inViewport: true
+  property bool loadArtwork: true
   readonly property int homeGeneration: pageRow && service ? service._homeGeneration || 0 : 0
   // Keep the original media objects (including nested artwork and tracks).
   // Only append indices to the view, so existing delegates survive each page.
@@ -233,6 +234,7 @@ Column {
     onWidthChanged: if (root.canPage) prefetch.restart()
     delegate: MediaCard {
       required property int slot
+      artworkActive:root.visible && root.loadArtwork
       entry: root.posters[slot]
       library: root.libraries
       landscape: root.libraries || root.landscape

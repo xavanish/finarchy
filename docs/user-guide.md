@@ -80,9 +80,17 @@ Continue watching, Next Up, Favorites and Unwatched also load more as you
 browse. If a request fails, press **›** to retry from the same position.
 
 Click a movie, series, season, or episode to open its Jellyfin-style details page:
-poster/backdrop, original title, year, runtime, ratings, synopsis, tags, directors,
+full-width backdrop, original title logo, year, runtime, attributed ratings, synopsis, tags, directors,
 writers, studios, genres, cast, provider links, and technical video/audio information.
-Series and seasons show their children. Play/resume, favorite, and watched actions
+**More like this** shows related titles from the signed-in library, and selecting a
+cast or crew member lists their other titles. Series and season pages show responsive
+grids of up to 12 episodes at a time with preserved scroll and progress. When multiple
+media sources exist, **Edition** appears and refreshes streams, duration and subtitle
+choices for regular and Advanced playback. Local trailers play inside Finarchy on
+request without watch reporting; external trailer links open in your browser.
+Community and critic scores keep their Jellyfin labels, and third-party ratings such
+as IMDb, TMDB or Rotten Tomatoes require explicitly attributed metadata; Finarchy
+makes no automatic third-party rating requests. Series and seasons show their children. Play/resume, favorite, and watched actions
 are available here; favorite and watched changes are sent to Jellyfin only when
 explicitly clicked. Playable posters also have a centered **▶** button that
 highlights on hover and starts/resumes playback directly, without opening details.
@@ -144,9 +152,17 @@ single audio track back to the original source index. Changing transcoded audio 
 quality saves the exact final position before opening a replacement session, retaining
 pause, volume and subtitle selection.
 
+Finarchy remembers manually selected audio for the resolved movie or episode.
+**Playback settings** also remembers subtitle size and delay and shows stream
+diagnostics. Changes use 100 ms steps up to ±5 seconds and follow the title on
+this device and account; temporary accounts do not save them. Qt native embedded
+captions use the decoder’s styling and timing.
+
 The **Quality** selector on details and inside playback offers **Direct play (default)**,
-**1080p up to 8 Mb/s**, **720p up to 4 Mb/s**, and **480p up to 1.5 Mb/s**. Non-direct
-choices explicitly request server-side H.264/AAC HLS (up to stereo), require fresh
+**1080p up to 8 Mb/s**, **720p up to 4 Mb/s**, **480p up to 1.5 Mb/s** and **Auto**.
+Auto measures speed at startup when possible and permits conversion. It uses
+Direct Play if the speed test is unavailable. The fixed resolution presets
+explicitly request server-side H.264/AAC HLS (up to stereo), require fresh
 account transcoding permissions, and respect a lower account bitrate limit. There
 is no automatic fallback or surprise transcode. Choices are temporary for the active
 account, reset on account/server change, and carry into the next episode. These
@@ -160,13 +176,14 @@ termination. A transcode stopped before its first decoded frame sends only a fai
 Stopped event without a position—never an unseen-media history update.
 
 If an actively playing HLS stream's clock stops advancing for roughly ten one-second
-checks, Finarchy shows **Playback stalled**, even if Qt still reports Playing. Check
-your connection, or use Back and try playback again. This indication does not
-restart the video, mark it finished, change quality or discard unsaved progress.
+checks, Finarchy shows **Playback stalled**, even if Qt still reports Playing.
+After roughly twelve seconds of stalled playback, Qt tries reopening an established
+solo stream at the last confirmed position. A persistent failure requires manual resume.
 Intentional pause and initial paused-picture preparation are not treated as stalls.
 
 When Jellyfin provides a valid intro or recap marker, the player offers **Skip intro**
-or **Skip recap** (also **S**). Skipping is manual and preserves pause state.
+or **Skip recap** (also **S**). Manual skips preserve pause state. For solo online
+episodes, you can separately enable automatic intro and credits skips per series.
 
 While watching a TV episode, use **Previous episode** or **Next episode** in the
 player controls to move through Jellyfin’s episode order. A button is unavailable
@@ -555,6 +572,14 @@ normal users too; Dashboard remains administrator-only.
 - **Controls:** Left/Right seek distances (1–120 seconds each), video volume-wheel
   enablement and click-to-pause. Space and Escape retain their existing actions.
   No global desktop shortcut changes or gamepad support are implied.
+- **Performance:** adjust the Home request limit (1–4, default 3), adaptive image
+  quality, lazy artwork loading, background refresh and playback priority. Enable
+  diagnostics and **Show cache statistics** for a local snapshot. The relay caches
+  compressed, tagged artwork for up to 15 minutes, using 128 MiB of memory and up to
+  500 MiB of temporary disk overflow by default. Overflow preserves 2 GiB free and
+  is disabled for temporary accounts. Switching accounts, changing routes or exiting
+  drops the relay cache. **Clear artwork cache** leaves downloads and watch data
+  intact.
 
 These controls affect Finarchy, not the browser or other Jellyfin clients.
 They persist on this device, scoped by known server identity (address when unknown)

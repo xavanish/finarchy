@@ -75,7 +75,7 @@ Item {
     loginError = ""
     if (service) service.windowOpen = true
     if (service && service.backendStopped) service.startBackend()
-    if (service && service.configured) service.refresh()
+    if (service && service.configured && (!service.playing || service.clientSettings?.prioritizePlayback===false)) service.refresh()
     Qt.callLater(function () { content.forceActiveFocus() })
   }
 

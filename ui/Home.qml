@@ -11,6 +11,10 @@ Item {
   signal shortcutsRequested()
   signal requestsRequested()
   readonly property var preferences: service.clientSettings || ({})
+  function nearRow(top,height) {
+    return preferences.lazyRows===false || (top<homeScroll.contentY+homeScroll.height+160
+      && top+height>homeScroll.contentY-160)
+  }
   readonly property bool customLayout: HomeLayout.custom(preferences)
   readonly property var suggestions: service.homeSuggestions || ({})
   function entries(key) {
@@ -57,6 +61,12 @@ Item {
   }
   Flickable {
     id: homeScroll
+    onMovementEnded:if(root.service.homeScrollY!==undefined)root.service.homeScrollY=contentY
+    Timer {
+      interval:1
+      running:(root.service.homeScrollY || 0)>0
+      onTriggered:homeScroll.contentY=Math.min(root.service.homeScrollY,Math.max(0,homeScroll.contentHeight-homeScroll.height))
+    }
     anchors.fill: parent
     contentWidth: width
     contentHeight: layout.height
@@ -142,6 +152,7 @@ Item {
       }
       MediaRow {
         objectName: "finarchyContinueFirst"
+        loadArtwork:root.nearRow(y,height)
         pageRow: "continue"
         width: parent.width
         visible: !root.customLayout && root.preferences.showContinue !== false && root.preferences.continueFirst === true && root.service.continueItems.length > 0
@@ -154,6 +165,7 @@ Item {
       }
       MediaRow {
         objectName: "finarchyNextUpFirst"
+        loadArtwork:root.nearRow(y,height)
         pageRow: "nextUp"
         width: parent.width
         visible: !root.customLayout && root.preferences.showNextUp!==false && root.preferences.continueFirst === true && root.service.nextUpHomeItems.length > 0
@@ -172,6 +184,7 @@ Item {
       }
       MediaRow {
         objectName: "finarchyLibrariesRow"
+        loadArtwork:root.nearRow(y,height)
         width: parent.width
         visible: !root.customLayout && root.preferences.showLibraries !== false
         service: root.service
@@ -182,6 +195,7 @@ Item {
       }
       MediaRow {
         objectName: "finarchyContinueAfterLibraries"
+        loadArtwork:root.nearRow(y,height)
         pageRow: "continue"
         width: parent.width
         visible: !root.customLayout && root.preferences.showContinue !== false && root.preferences.continueFirst !== true && root.service.continueItems.length > 0
@@ -194,6 +208,7 @@ Item {
       }
       MediaRow {
         objectName: "finarchyNextUpAfterContinue"
+        loadArtwork:root.nearRow(y,height)
         pageRow: "nextUp"
         width: parent.width
         visible: !root.customLayout && root.preferences.showNextUp!==false && root.preferences.continueFirst !== true && root.service.nextUpHomeItems.length > 0
@@ -221,6 +236,7 @@ Item {
           visible:root.categoryShown(modelData)
           MediaRow {
             objectName:"finarchyHomeRow_"+category.modelData
+            loadArtwork:root.nearRow(category.y+y,height)
             pageRow: ["continue", "nextUp", "favorites", "unwatched"].includes(category.modelData) ? category.modelData : ""
             width:parent.width
             visible:category.modelData!=="recent"&&root.entries(category.modelData).length>0
@@ -238,6 +254,7 @@ Item {
             MediaRow {
               required property var modelData
               objectName: "finarchyRecent_" + modelData.id
+              loadArtwork:root.nearRow(category.y+y,height)
               pageRow: "recent"
               pageParentId: modelData.id
               inViewport: category.y + y < homeScroll.contentY + homeScroll.height

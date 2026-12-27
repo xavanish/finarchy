@@ -14,6 +14,14 @@ fn tagged(item: &Value, path: &str) -> String {
 }
 
 pub fn image_urls(state: &State, item: &Value, landscape: bool) -> Vec<String> {
+    sized_images(state, item, landscape, crate::relay::adaptive(state))
+}
+pub fn sized_images(state: &State, item: &Value, landscape: bool, adaptive: bool) -> Vec<String> {
+    let size = match (adaptive, landscape) {
+        (false, _) => "maxWidth=1280&maxHeight=900&quality=90",
+        (true, true) => "maxWidth=640&maxHeight=480&quality=85",
+        (true, false) => "maxWidth=420&maxHeight=630&quality=85",
+    };
     let id = string_of(item, "Id");
     let mut images = Vec::new();
     let mut add = |owner: String, kind: &str, tag: String| {
@@ -34,9 +42,7 @@ pub fn image_urls(state: &State, item: &Value, landscape: bool) -> Vec<String> {
         };
         let url = crate::relay::image(
             state,
-            &format!(
-                "/Items/{owner}/Images/{kind}?maxWidth=1280&maxHeight=900&quality=90{tag_query}"
-            ),
+            &format!("/Items/{owner}/Images/{kind}?{size}{tag_query}"),
         );
         if !images.contains(&url) {
             images.push(url);
@@ -92,7 +98,7 @@ pub fn image_urls(state: &State, item: &Value, landscape: bool) -> Vec<String> {
     if valid_id(&id) && item["Type"] != "Season" {
         images.push(crate::relay::image(
             state,
-            &format!("/Items/{id}/Images/Primary?maxHeight=900&quality=90"),
+            &format!("/Items/{id}/Images/Primary?{size}"),
         ));
     }
     images

@@ -644,6 +644,10 @@ ShellRoot {
     property int selectedSubtitle: 2
     function chooseSubtitle(index) { selectedSubtitle = index }
     function chooseVolume(sessionId, level) { }
+    property var audioChoices: []
+    function choosePlayerSetting(sessionId,key,value) {
+      if (key==="audio" && sessionId===playing.playSessionId) audioChoices.push(value)
+    }
     property var playing: null
     property bool nextUpOpen:false
     property bool transitioningNext:false
@@ -953,6 +957,10 @@ ShellRoot {
        stateMachine.refresh()
        var supersededHome=stateMachine.capturedCalls[stateMachine.capturedCalls.length-1]
        stateMachine.refresh()
+       harness.verify(stateMachine.capturedCalls[stateMachine.capturedCalls.length-1]===supersededHome,"duplicate Home refreshes share the pending request")
+       stateMachine.handleLine(JSON.stringify({method:"home.priority",params:{generation:supersededHome.params.generation,continue:[],nextUp:[{id:"early"}]}}))
+       harness.verify(stateMachine.loading && stateMachine.nextUpHomeItems[0]?.id==="early","priority items appear while libraries are loading")
+       stateMachine.refresh(true)
        var currentHome=stateMachine.capturedCalls[stateMachine.capturedCalls.length-1]
        currentHome.callback({continue:[],nextUp:[{id:"current-home-episode"}],libraries:[]},"")
        supersededHome.callback({continue:[],nextUp:[{id:"late-home-episode"}],libraries:[]},"")
@@ -1275,6 +1283,7 @@ ShellRoot {
       harness.verify(audioMedia.playbackState===MediaPlayer.PausedState&&String(audioMedia.source)===audioSource&&fake.playing===audioSession,"switching audio preserves the paused player, source and session")
       player.selectAudio(65535);harness.verify(player.audioError!==""&&audioMedia.activeAudioTrack===1,"unavailable audio tracks fail visibly without replacing the active track")
        player.selectAudio(4);audioMedia.play()
+       harness.verify(fake.audioChoices.join(",")==="9,4","only valid manual audio selections are remembered")
        harness.verify(audioMedia.activeAudioTrack===0&&player.audioError==="","audio can switch back and clears prior errors")
        var muteButton=harness.find(player,x=>x.objectName==="finarchyMuteButton")
        var volumeSlider=harness.find(player,x=>x.objectName==="finarchyVolumeSlider")

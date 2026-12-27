@@ -42,7 +42,7 @@ ShellRoot {
     detail: ({id:"demo", type:"Movie", title:"Test"})
     selectedSubtitle: 6
     property var clip: ({url:"file://"+Quickshell.env("FINARCHY_TEST_DIR")+"/sample.mp4",
-      playMethod:"DirectPlay",itemId:"demo",type:"Movie",
+      playMethod:"DirectPlay",itemId:"demo",type:"Movie",playerChoices:{size:30,delayMs:-300},
       title:"Test",playSessionId:"fixture",reportProgress:true,positionMs:1000,startPaused:true,
       startMuted:true,defaultAudioIndex:7,audioTracks:[{index:4,nativeIndex:0,label:"A"},{index:7,nativeIndex:1,label:"B"}],
       selectedSubtitle:6,subtitles:[{index:6,external:true,text:true,label:"External"}]})
@@ -98,13 +98,15 @@ ShellRoot {
         test.check(player.initialized && player.width===player.parent.width,"embedded surface fills the player")
         test.find(player,"advancedSettings").clicked()
         test.check(player.settingsPopup.visible,"settings open over the video")
+        var tools=test.find(player.settingsPopup.contentItem,"finarchyPlaybackTools")
+        test.check(tools.captionSize===30 && player.state["sub-delay"]===-0.3,"saved subtitle adjustments restored")
+        tools.choose("delayMs",500)
         player.settingsPopup.close()
         player.set("tone-mapping","hable")
         player.set("interpolation",true)
         player.set("video-sync-max-video-change",5)
         player.selectSubtitle(-1)
         player.set("aid",1)
-        player.set("sub-delay",0.5)
         player.updateEq([2,-1,3])
         player.set("pause",false)
         test.step=1
