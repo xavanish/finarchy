@@ -7,7 +7,8 @@ switch to keep your edits. Review the changes with **Save preferences**.
 Device settings apply to the current server and account on this computer.
 Shared preferences can affect other Jellyfin clients.
 
-Run `make install` for this local stage. Rebuild optional mpv with `make advanced`.
+The staging branch includes the Linux x86‑64 helper. A local `make install`
+override takes precedence. Rebuild optional mpv with `make advanced`.
 
 In Details, choose **Preview subtitles** and a text track to read up to three
 cues without changing the saved selection. **Find and manage subtitles** opens
