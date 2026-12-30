@@ -15,6 +15,27 @@ Item {
   visible: count > 0
 
   function itemAt(index) { return fields.itemAt(index) }
+  function target(key) {
+    for (let i=0; i<count; ++i) {
+      const field = itemAt(i)
+      if (field && field.descriptor.key === key) return field.editor
+    }
+    return null
+  }
+  function summary(patch) {
+    function display(value) {
+      if (Array.isArray(value)) return qsTr("%1 entries").arg(value.length)
+      if (typeof value === "boolean") return value ? qsTr("On") : qsTr("Off")
+      return value == null || value === "" ? qsTr("Unset") : String(value).slice(0,100)
+    }
+    let text = ""
+    for (let i=0; i<count; ++i) {
+      const field = itemAt(i), key = field.descriptor.key
+      if (Object.hasOwnProperty.call(patch,key))
+        text += "\n• " + field.label + ": " + display(values[key]) + " → " + display(patch[key])
+    }
+    return text
+  }
 
   GridLayout {
     id: layout

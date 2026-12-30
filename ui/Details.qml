@@ -347,6 +347,31 @@ Item {
               selectedTrack: root.service.selectedSubtitle
               onChosen: trackIndex => root.service.chooseSubtitle(trackIndex)
             }
+            SubtitlePreview {
+              width: Math.min(parent.width, Style.space(480))
+              visible: !root.folder && tracks.length > 0
+              service: root.service
+              item: root.item
+            }
+            Button {
+              objectName: "manageSubtitles"
+              visible: !root.folder && !root.alternate && ["Movie","Episode"].includes(root.item.type)
+              enabled: !root.service.detailLoading && !root.service.actionLoading
+              bordered: true
+              text: qsTr("Find and manage subtitles…")
+              onClicked: {
+                var item = root.item, scope = root.service.browsingScope
+                root.service.loadItemMenu(item,function(result,error) {
+                  if (!root || root.item !== item || scope !== root.service.browsingScope
+                      || root.service.actionMode || root.service.playing) return
+                  if (error || !result?.commands?.some(c=>c.id==="subtitles")) {
+                    root.service.notice = error || qsTr("Jellyfin subtitle management permission required.")
+                    return
+                  }
+                  root.service.beginItemAction(item,"subtitles")
+                })
+              }
+            }
             DetailText {
               width: parent.width
               visible: (root.item.taglines || []).length > 0

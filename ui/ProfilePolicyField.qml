@@ -2,13 +2,13 @@ import QtQuick
 import QtQuick.Controls as Controls
 import qs.Commons
 import "theme" as Commons
+import "SettingLabels.js" as Labels
 
 Rectangle {
   id: root
   required property var descriptor
   property var originalValue
-  readonly property var friendlyLabels: ({AudioLanguagePreference:qsTr("Audio language"),SubtitleLanguagePreference:qsTr("Subtitle language"),SubtitleMode:qsTr("Show subtitles"),RememberSubtitleSelections:qsTr("Remember subtitle selections"),RememberAudioSelections:qsTr("Remember audio selections"),PlayDefaultAudioTrack:qsTr("Prefer the default audio track"),EnableNextEpisodeAutoPlay:qsTr("Play the next episode automatically")})
-  readonly property string label: descriptor.label || friendlyLabels[descriptor.key] || descriptor.key.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/([A-Z])([A-Z][a-z])/g,"$1 $2")
+  readonly property string label: Labels.label(descriptor)
   readonly property string initialText: descriptor.kind === "list" || descriptor.kind === "schedules"
     ? JSON.stringify(originalValue === undefined ? null : originalValue,null,2)
     : originalValue === undefined || originalValue === null ? "" : String(originalValue)
@@ -25,6 +25,7 @@ Rectangle {
   color: Commons.Color.settings.surface
   border.color: root.changed ? Commons.Color.settings.highlight : Commons.Color.settings.border
   function collect() { return control.item.collectValue() }
+  readonly property alias editor: control.item
   function reset() { if(control.item) control.item.resetValue() }
   Column {
     id: labels

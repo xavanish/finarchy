@@ -166,8 +166,8 @@ Rectangle {
     padding:Style.space(16)
     modal:true; focus:true
     background:Rectangle {color:Commons.Color.background; radius:Style.space(12); border.color:Commons.Color.popups.border}
-    onOpened:root.revealControls()
-    onClosed:{root.forceActiveFocus();root.revealControls()}
+    onOpened:{root.revealControls(); primaryTrack.forceActiveFocus(Qt.TabFocusReason)}
+    onClosed:{root.revealControls();optionsButton.forceActiveFocus(Qt.PopupFocusReason)}
     contentItem:Flickable {
       clip:true; contentHeight:toolColumn.height
       boundsBehavior:Flickable.StopAtBounds
@@ -176,12 +176,22 @@ Rectangle {
         width:toolsPopup.availableWidth
         spacing:Style.space(12)
         Button {text:qsTr("Done");bordered:true;onClicked:toolsPopup.close()}
+        SubtitleSelector {
+          id: primaryTrack
+          objectName: "playbackPrimaryTrack"
+          width: parent.width
+          tracks: root.session?.subtitles || []
+          selectedTrack: root.selectedSubtitle
+          enabled: !root.reconnecting && tracks.length > 0
+          onChosen: index => { root.service.chooseSubtitle(index); root.selectSubtitle(index) }
+        }
         PlaybackTools {
           id:tools
           width:parent.width
           service:root.service
           session:root.session
           audioIndex:root.selectedAudio
+          primaryIndex:root.selectedSubtitle
           nativeCaptions:media.activeSubtitleTrack>=0
           resolution:video.videoSink.videoSize.width>0 ? video.videoSink.videoSize.width+"×"+video.videoSink.videoSize.height : ""
           bufferStatus:root.reconnecting ? qsTr("Reconnecting…") : root.streamStalled ? qsTr("Stalled")
@@ -703,6 +713,12 @@ Rectangle {
     }
     onClicked:root.fullscreenRequested()
   }
+  SecondCaption {
+    tools: root.playbackTools
+    positionMs: media.position
+    primaryAtTop: root.preferences.subtitlePosition === "Top" && media.activeSubtitleTrack < 0
+    bottomInset: (root.fullscreen && root.controlsShown ? controls.height : 0) + root.nextUpInset
+  }
   Rectangle {
     objectName: "finarchySubtitleBackground"
     anchors.horizontalCenter: video.horizontalCenter
@@ -885,6 +901,7 @@ Rectangle {
         Keys.onPressed:event=>{root.revealControls();event.accepted=false}
       }
       Button {
+        id: optionsButton
         objectName:"finarchyPlaybackOptions"
         text:qsTr("Playback settings")
         bordered:true

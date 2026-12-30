@@ -22,6 +22,7 @@ Column {
     return result
   }
   spacing: Style.space(14)
+  function target(key) { return fields.target(key) }
   function changes() {
     var patch = {}
     try {
@@ -41,7 +42,7 @@ Column {
   function requestSave() {
     if(!canEdit || service.profileBusy || service.profilePreferencesNeedsRefresh) return
     var patch=changes()
-    if(patch) page.confirm("preferences",qsTr("Save %1 stored preference change(s) to your Jellyfin account? Other clients may use these settings. Finarchy does not yet apply every stored playback preference.").arg(Object.keys(patch).length))
+    if(patch) page.confirm("preferences",qsTr("Save %1 stored preference change(s) to your Jellyfin account? Other clients may use these settings. Finarchy does not yet apply every stored playback preference.").arg(Object.keys(patch).length) + fields.summary(patch))
   }
   function submit() {
     if(!canEdit || service.profilePreferencesNeedsRefresh) return

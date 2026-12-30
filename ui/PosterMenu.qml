@@ -13,6 +13,10 @@ Controls.Menu {
   property bool loading: false
   property string error: ""
   property int generation: 0
+  property var invoker: null
+  readonly property bool playable: !loading && !error && !!entry &&
+    (["Series","Season"].includes(entry.type) || (!entry.isFolder && ["Movie","Episode","Video","MusicVideo"].includes(entry.type)))
+  readonly property bool canDelete: commands.some(command => command.id === "delete")
   readonly property bool userActions: !loading && error === ""
     && resolvedEntry && ["Movie", "Episode", "Series", "Season"].indexOf(resolvedEntry.type) !== -1
   readonly property bool favoriteAction: userActions
@@ -37,7 +41,20 @@ Controls.Menu {
       root.commands = result.commands || []
     })
   }
-  onClosed: generation += 1
+  onClosed: {
+    generation += 1
+    if (invoker && invoker.visible) invoker.forceActiveFocus(Qt.PopupFocusReason)
+  }
+  Controls.MenuItem {
+    objectName: "posterAction_play"
+    visible: root.playable
+    enabled: visible
+    height: visible ? implicitHeight : 0
+    text: root.entry.type === "Season" ? qsTr("Play from first episode") :
+          root.entry.type === "Series" ? qsTr("Play / continue series") :
+          root.entry.positionTicks > 0 ? qsTr("Resume") : qsTr("Play")
+    onTriggered: root.service.play(root.entry, root.entry.type === "Season")
+  }
   Controls.MenuItem {
     objectName: "posterAction_favorite"
     visible: root.favoriteAction
@@ -63,7 +80,7 @@ Controls.Menu {
     onTriggered: root.service.setItemUserData(root.resolvedEntry, "played", false)
   }
   Controls.MenuItem {
-    visible: root.loading || root.error !== "" || root.commands.length === 0
+    visible: root.loading || root.error !== "" || (!root.commands.length && !root.userActions && !root.playable)
     height: visible ? implicitHeight : 0
     enabled: false
     contentItem: DetailText {
@@ -73,7 +90,7 @@ Controls.Menu {
     }
   }
   Instantiator {
-    model: root.commands
+    model: root.commands.filter(command => command.id !== "delete")
     delegate: Controls.MenuItem {
       id: command
       required property var modelData
@@ -81,7 +98,20 @@ Controls.Menu {
       contentItem: DetailText { text: modelData.label; wrapMode: Text.NoWrap; color: command.highlighted ? Commons.Color.background : Commons.Color.foreground }
       onTriggered: root.service.beginItemAction(root.resolvedEntry, modelData.id)
     }
-    onObjectAdded: (index, object) => root.insertItem(index + 4, object)
+    onObjectAdded: (index, object) => root.insertItem(index + 5, object)
     onObjectRemoved: (index, object) => root.removeItem(object)
+  }
+  Controls.MenuSeparator {
+    visible: root.canDelete
+    height: visible ? implicitHeight : 0
+  }
+  Controls.MenuItem {
+    objectName: "posterAction_delete"
+    visible: root.canDelete
+    enabled: visible
+    height: visible ? implicitHeight : 0
+    text: qsTr("Delete media…")
+    palette.text: Commons.Color.urgent
+    onTriggered: root.service.beginItemAction(root.resolvedEntry, "delete")
   }
 }

@@ -143,5 +143,5 @@ Rectangle {
     background: Rectangle { color: parent.hovered ? "#dd000000" : "#99000000"; radius: Style.cornerRadius }
     onClicked: moreMenu.popup(moreButton.x, moreButton.y + moreButton.height)
   }
-  PosterMenu { id: moreMenu; service: card.service; entry: card.entry }
+  PosterMenu { id: moreMenu; service: card.service; entry: card.entry; invoker: moreButton }
 }

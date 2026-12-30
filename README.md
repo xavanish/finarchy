@@ -2,11 +2,15 @@
 
 **A native Jellyfin client for the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your active Omarchy theme.
 
-**v0.6.0 · [Smarter Home](docs/smarter-home.md)** · [Playback compatibility](docs/media-privacy.md) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+**v0.7.0-stage.2 · [Settings and advanced subtitles](docs/staging.md)** · [Playback compatibility](docs/media-privacy.md) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
 Finarchy keeps Jellyfin credentials out of player and library artwork URLs. **Copy Jellyfin Link** copies a web link that requires the recipient’s own Jellyfin access.
 
 ![Spotlight featuring The Last Horizon above Continue watching and My libraries](docs/screenshots/home.webp)
+
+## What’s new in staging
+
+Press **Ctrl+F** in Settings to find controls by name or search for “Greek”, “captions” or “cache”. Review changes before saving. Poster menus now start with Play or Resume.
 
 ## What’s new in 0.6.0
 
@@ -136,7 +140,7 @@ In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.
 omarchy plugin add https://github.com/xavanish/finarchy.git --enable
 ```
 
-Finarchy includes the [Jellyfin helper](prebuilt/README.md) for Linux x86‑64. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
+This source build requires `make install`. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
 
 ### Optional embedded mpv player
 

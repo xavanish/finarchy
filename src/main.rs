@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! Finarchy backend.
 //!
 //! One JSON object per line on stdin, one JSON object per line on stdout.
@@ -1448,6 +1449,7 @@ fn main() {
             "details",
             "relatedTitles",
             "subtitle",
+            "subtitlePreview",
             "playbackSegments",
             "episodeNeighbors",
             "nextup",
@@ -1492,6 +1494,7 @@ fn main() {
                     "library" => library(&view, &params),
                     "details" => details(&view, &params),
                     "relatedTitles" => cinema::related(&view, &params),
+                    "subtitlePreview" => details::subtitle_preview(&view, &params),
                     "subtitle" => subtitle(&view, &params),
                     "playbackSegments" => playback_segments(&view, &params),
                     "episodeNeighbors" => next_up::neighbors(&view, &params),

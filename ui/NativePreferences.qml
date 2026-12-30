@@ -15,6 +15,22 @@ Column {
   readonly property var descriptors: canEdit ? (service.profileData.clientSettingsFields || []).filter(field => field.section === section
     && (field.key!=="continueFirst" || !HomeLayout.custom(original))) : []
   property int revision: 0
+  function appearanceField(field) {
+    return ["subtitleSize","subtitleColor","subtitleBackground","subtitleBold","subtitlePosition"].includes(field.key)
+  }
+  function target(key) {
+    if (key === "clearArtCache") return clearCache
+    if (key === "subtitleTiming") return timing
+    if (key === "homeOrder") return homeOrder.firstButton
+    return general.target(key) || appearance.target(key)
+  }
+  QtObject {
+    id: fields
+    readonly property int count: general.count + appearance.count
+    function itemAt(index) {
+      return index < general.count ? general.itemAt(index) : appearance.itemAt(index-general.count)
+    }
+  }
   readonly property bool dirty: {
     var changed = revision
     if(section===5 && homeOrder.dirty)return true
@@ -43,7 +59,10 @@ Column {
   function requestSave() {
     if(!canEdit || service.profileBusy || service.profilePreferencesNeedsRefresh) return
     var patch=changes()
-    if(patch) page.confirm("preferences",qsTr("Save %1 Finarchy-only setting(s) on this device for this server and account? Jellyfin and other clients will not be changed.").arg(Object.keys(patch).length))
+    if (!patch) return
+    const order = patch.homeOrder ? "\n• " + qsTr("Home row order") + ": " + patch.homeOrder.map(key=>HomeLayout.title(key)).join(" → ") : ""
+    page.confirm("preferences",qsTr("Save %1 Finarchy-only setting(s) on this device for this server and account? Jellyfin and other clients will not be changed.").arg(Object.keys(patch).length)
+                 + general.summary(patch) + appearance.summary(patch) + order)
   }
   function submit() {
     if(!canEdit || service.profilePreferencesNeedsRefresh) return
@@ -77,21 +96,38 @@ Column {
       })
     }
     DetailText {width:parent.width; text:qsTr("Tagged images expire after 15 minutes. Disk overflow is temporary. Set a limit to zero to disable that tier. Clearing the cache leaves downloads and displayed images intact.")}
-    Button {objectName:"clearArtCache"; text:qsTr("Clear artwork cache"); bordered:true; onClicked:cacheCard.inspect(true)}
+    Button {id:clearCache; objectName:"clearArtCache"; text:qsTr("Clear artwork cache"); bordered:true; onClicked:cacheCard.inspect(true)}
     Button {objectName:"inspectArtCache"; visible:root.original.performanceStats===true; text:qsTr("Show cache statistics"); bordered:true; onClicked:cacheCard.inspect(false)}
     DetailText {width:parent.width; visible:!!text; text:cacheCard.report}
   }
+  DetailText { visible: root.section===7; text: qsTr("Language and track selection"); font.bold: true }
   SettingsFieldGrid {
-    id: fields
+    id: general
     width: parent.width
-    descriptors: root.descriptors
+    descriptors: root.descriptors.filter(field => !root.appearanceField(field))
+    values: root.original
+    onFieldChanged: root.revision++
+  }
+  DetailText {
+    id: timing
+    visible: root.section===7
+    width: parent.width
+    activeFocusOnTab: true
+    color: activeFocus ? Commons.Color.settings.highlight : Commons.Color.settings.text
+    text: qsTr("Timing and second subtitle\nOpen Playback settings while watching. Size and primary delay apply to this title. Choose a primary track and another online text track to enable a second subtitle for this session. Offline playback uses one saved track.")
+  }
+  DetailText { visible: root.section===7; text: qsTr("Text appearance"); font.bold: true }
+  SettingsFieldGrid {
+    id: appearance
+    width: parent.width
+    descriptors: root.descriptors.filter(field => root.appearanceField(field))
     values: root.original
     onFieldChanged: root.revision++
   }
   HomeOrder {
     id:homeOrder
     visible:root.section===5&&root.canEdit
-    width:fields.columnWidth
+    width:general.columnWidth
     original:root.original
   }
   Rectangle {

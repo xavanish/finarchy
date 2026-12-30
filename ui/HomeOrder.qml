@@ -10,6 +10,7 @@ Column {
   objectName:"finarchyHomeOrder"
   required property var original
   property var rows: HomeLayout.order(original)
+  readonly property var firstButton: cards.count && cards.itemAt(0) ? cards.itemAt(0).downButton : null
   readonly property bool dirty: JSON.stringify(rows)!==JSON.stringify(HomeLayout.order(original))
   spacing: Style.space(8)
   onOriginalChanged: reset()
@@ -22,9 +23,11 @@ Column {
   DetailText { width: parent.width; text: qsTr("Home row order"); font.weight: Font.DemiBold }
   DetailText { width: parent.width; text: qsTr("Move rows below, then save your Home settings. Hidden rows keep their position."); color: Commons.Color.settings.subtle }
   Repeater {
+    id: cards
     model: root.rows
     Settings.Card {
       id: card
+      readonly property alias downButton: down
       required property string modelData
       required property int index
       readonly property string rowTitle: HomeLayout.title(modelData)
@@ -52,6 +55,7 @@ Column {
           onClicked: root.move(card.index, -1)
         }
         Settings.Button {
+          id: down
           objectName: "homeMoveDown_" + card.modelData
           text: qsTr("Move down")
           Accessible.name: qsTr("Move %1 down").arg(card.rowTitle)

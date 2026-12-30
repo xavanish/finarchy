@@ -15,7 +15,22 @@ Item {
   readonly property var profile: service.profileData || ({})
   readonly property var user: profile.user || ({})
   property int selectedTab: 0
-  readonly property string sectionTitle: [qsTr("Your account"), qsTr("Password & security"), qsTr("Access & permissions"), qsTr("Shared account preferences"), qsTr("Display"), qsTr("Home"), qsTr("Playback"), qsTr("Subtitles"), qsTr("Controls"), qsTr("Performance")][selectedTab]
+  readonly property var sections: [qsTr("Your account"), qsTr("Password & security"), qsTr("Access & permissions"), qsTr("Shared account preferences"), qsTr("Display"), qsTr("Home"), qsTr("Playback"), qsTr("Subtitles"), qsTr("Controls"), qsTr("Performance")]
+  readonly property string sectionTitle: sections[selectedTab]
+  property string pendingKey: ""
+  function jump(tab, key) {
+    selectedTab = tab
+    scroll.contentY = 0
+    const identity = search.scope
+    Qt.callLater(function() {
+      if (!root || identity !== search.scope || tab !== selectedTab || !pane.item) return
+      const target = key && preferencesEditor ? preferencesEditor.target(key) : null
+      if (!target) { refreshButton.forceActiveFocus(); return }
+      target.forceActiveFocus(Qt.TabFocusReason)
+      const y = target.mapToItem(layout,0,0).y
+      scroll.contentY = Math.max(0, Math.min(scroll.contentHeight-scroll.height, y-scroll.height/3))
+    })
+  }
   readonly property string sectionDescription: [qsTr("Your profile follows you across Jellyfin clients."), qsTr("Manage how you sign in, without leaving Finarchy."), qsTr("Review your access and protected account permissions."), qsTr("Stored Jellyfin preferences shared with compatible clients."), qsTr("Choose how media cards look in Finarchy."), qsTr("Choose the native Home sections you want to see."), qsTr("Set native starting volume and video framing."), qsTr("Choose subtitle languages, source priority and text appearance."), qsTr("Configure Finarchy's local keyboard and pointer behavior."), qsTr("Manage Home loading and the private artwork cache.")][selectedTab]
   property int pendingTab: 0
   property string pendingAction: ""
@@ -44,10 +59,13 @@ Item {
     if (dirty) confirm("back", qsTr("Discard unsaved profile changes and return to browsing?"))
     else service.closeProfile()
   }
-  function requestTab(tab) {
-    if (tab === selectedTab || service.profileBusy) return
-    if (dirty) { pendingTab = tab; confirm("tab", qsTr("Discard unsaved profile changes and switch sections?")) }
-    else selectedTab = tab
+  function requestTab(tab, key) {
+    if (service.profileBusy) return
+    if (dirty && tab !== selectedTab) {
+      pendingTab = tab
+      pendingKey = key || ""
+      confirm("tab", qsTr("Discard unsaved profile changes and switch sections?"))
+    } else jump(tab, key || "")
   }
   function reload() {
     if (dirty) confirm("reload", qsTr("Discard unsaved profile changes and reload your profile?"))
@@ -75,7 +93,7 @@ Item {
       imagePath = ""
       service.profileRequest("image.upload", {path:path})
     } else if (action === "back") { clearPasswords(); service.closeProfile() }
-    else if (action === "tab") { clearPasswords(); selectedTab = pendingTab }
+    else if (action === "tab") { clearPasswords(); jump(pendingTab, pendingKey) }
     else if (action === "reload") { clearPasswords(); service.refreshProfile() }
   }
 
@@ -86,6 +104,7 @@ Item {
 
   Column {
     id: toolbar
+    z: 2
     width: parent.width
     spacing: Style.space(12)
     SettingsHeading {
@@ -97,7 +116,22 @@ Item {
     Flow {
       width: parent.width; spacing: Style.space(10)
       Button { objectName: "profileBack"; text: qsTr("← Back to browsing"); enabled: !root.service.profileSaving; onClicked: root.requestBack() }
-      Button { objectName: "profileRefresh"; text: qsTr("Refresh"); bordered: true; enabled: !root.service.profileBusy; onClicked: root.reload() }
+      Button { id: refreshButton; objectName: "profileRefresh"; text: qsTr("Refresh"); bordered: true; enabled: !root.service.profileBusy; onClicked: root.reload() }
+      SettingsSearch {
+        id: search
+        width: parent.width >= Style.space(565) ? parent.width-Style.space(320) : parent.width
+        availableHeight: Math.max(0,root.height-toolbar.height)
+        enabled: !root.service.profileBusy && !!root.service.profileData
+        profile: root.service.profileData
+        scope: JSON.stringify([root.service.server,root.service.userId])
+        sections: root.sections
+        onChosen: (tab,key) => root.requestTab(tab,key)
+        Shortcut {
+          sequence: "Ctrl+F"
+          enabled: search.enabled && !confirmation.visible
+          onActivated: { search.forceActiveFocus(); search.selectAll() }
+        }
+      }
     }
   }
   Settings.Card {
@@ -244,7 +278,12 @@ Item {
     title: root.selectedTab >= 4 ? qsTr("Confirm Finarchy settings change") : qsTr("Confirm profile change")
     standardButtons: Controls.Dialog.Yes | Controls.Dialog.No
     closePolicy: Controls.Popup.CloseOnEscape
-    contentItem: DetailText { text: root.confirmationText }
+    contentItem: Controls.ScrollView {
+      clip: true
+      contentWidth: availableWidth
+      implicitHeight: Math.min(root.height * 0.48, review.implicitHeight)
+      DetailText { id: review; width: parent.width; wrapMode: Text.Wrap; text: root.confirmationText }
+    }
     onAccepted: root.completeConfirmation()
     onRejected: { root.pendingAction = ""; root.imagePath = ""; root.leaveCallback = null }
   }

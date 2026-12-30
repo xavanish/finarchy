@@ -12,6 +12,46 @@ Column {
   required property string bufferStatus
   property string resolution: ""
   property bool nativeCaptions: false
+  property int primaryIndex: -1
+  property int secondIndex: -1
+  property int secondDelay: 0
+  property int secondGeneration: 0
+  property string secondStatus: ""
+  property var secondCues: []
+  readonly property var alternatives: session?.offline ? [] :
+    (session?.subtitles || []).filter(t => t.text && t.index >= 0 && t.index !== primaryIndex)
+  onSessionChanged: chooseSecond(-1)
+  onPrimaryIndexChanged: if (primaryIndex === secondIndex || primaryIndex < 0) chooseSecond(-1)
+  function chooseSecond(index) {
+    var seq = ++secondGeneration
+    secondCues = []
+    secondDelay = 0
+    secondStatus = ""
+    secondIndex = -1
+    if (primaryIndex < 0 || !alternatives.some(t=>t.index===index)) return
+    secondIndex = index
+    secondStatus = qsTr("Loading second track…")
+    service.loadSubtitle(index,function(result,error) {
+      if (!tools || seq !== tools.secondGeneration) return
+      if (error || !result?.cues?.length) {
+        tools.secondStatus = qsTr("Second track unavailable.")
+        tools.secondIndex = -1
+        return
+      }
+      tools.secondStatus = ""
+      tools.secondCues = result.cues
+    })
+  }
+  function secondAt(ms) {
+    var low = 0, high = secondCues.length
+    while (low < high) {
+      var middle = (low + high) >> 1
+      if (secondCues[middle].start <= ms) low = middle + 1
+      else high = middle
+    }
+    var cue = secondCues[low-1]
+    return cue && ms < cue.end ? cue.text : ""
+  }
   readonly property var info: session?.diagnostics || ({})
   readonly property var saved: session?.playerChoices || ({})
   readonly property int defaultSize: service.clientSettings?.subtitleSize || 24
@@ -49,13 +89,47 @@ Column {
   function rate(bps) {
     return bps ? qsTr("%1 Mb/s").arg((bps / 1000000).toFixed(2)) : "—"
   }
-  DetailText { text: qsTr("Subtitles for this title"); font.bold: true; color: Commons.Color.accent }
+  DetailText {
+    width: parent.width
+    visible: tools.primaryIndex < 0 || !tools.alternatives.length
+    text: tools.session?.offline ? qsTr("Offline playback uses one saved subtitle.") :
+          tools.primaryIndex < 0 ? qsTr("Select a primary subtitle to pair a second online text track.") :
+          qsTr("No other online text track is available for a second subtitle.")
+  }
+  Column {
+    width: parent.width
+    spacing: Style.space(6)
+    visible: tools.primaryIndex >= 0 && tools.alternatives.length > 0
+    DetailText { width:parent.width; text: qsTr("Second subtitle · this session"); font.bold:true }
+    SubtitleSelector {
+      objectName: "secondTrack"
+      Accessible.name: qsTr("Second subtitle")
+      width: parent.width
+      tracks: tools.alternatives
+      selectedTrack: tools.secondIndex
+      prefix: false
+      onChosen: index => tools.chooseSecond(index)
+    }
+    DetailText { width:parent.width; visible:!!text; text:tools.secondStatus }
+    Flow {
+      visible: tools.secondIndex >= 0
+      width: parent.width
+      spacing: Style.space(6)
+      Button { text: qsTr("Earlier"); bordered:true; enabled:tools.secondDelay > -5000; onClicked:tools.secondDelay-=100 }
+      Button { text: qsTr("Later"); bordered:true; enabled:tools.secondDelay < 5000; onClicked:tools.secondDelay+=100 }
+      Button { text: qsTr("Reset"); bordered:true; onClicked:tools.secondDelay=0 }
+      DetailText { text:qsTr("Delay %1 s").arg((tools.secondDelay/1000).toFixed(1)) }
+    }
+  }
+  DetailText { width:parent.width; text: qsTr("Primary size and timing · this title"); font.bold: true; color: Commons.Color.accent }
   Flow {
     width: parent.width; spacing: Style.space(6)
     Button { text: "A−"; Accessible.name:qsTr("Smaller subtitles"); bordered:true; enabled:tools.captionSize>12; onClicked:tools.choose("size",tools.captionSize-1) }
     Button { text: "A+"; Accessible.name:qsTr("Larger subtitles"); bordered:true; enabled:tools.captionSize<48; onClicked:tools.choose("size",tools.captionSize+1) }
+    Button { text: qsTr("−1 s"); bordered:true; enabled:tools.delayMs > -5000; onClicked:tools.choose("delayMs",Math.max(-5000,tools.delayMs-1000)) }
     Button { text: qsTr("Earlier"); bordered:true; enabled:tools.delayMs > -5000; onClicked:tools.choose("delayMs",tools.delayMs-100) }
     Button { text: qsTr("Later"); bordered:true; enabled:tools.delayMs < 5000; onClicked:tools.choose("delayMs",tools.delayMs+100) }
+    Button { text: qsTr("+1 s"); bordered:true; enabled:tools.delayMs < 5000; onClicked:tools.choose("delayMs",Math.min(5000,tools.delayMs+1000)) }
     Button { text: qsTr("Reset"); bordered:true; onClicked:{ tools.choose("size",null);tools.choose("delayMs",0) } }
   }
   DetailText {

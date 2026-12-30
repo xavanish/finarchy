@@ -142,7 +142,7 @@ pub fn subtitle_tracks(streams: &[Value]) -> Vec<Value> {
 
 fn language(code: &str) -> &str {
     match code.trim().split(['-', '_']).next().unwrap_or("") {
-        "el" | "gre" => "ell",
+        "el" | "gre" | "greek" | "ελληνικά" | "ελληνικα" => "ell",
         "en" => "eng",
         "fr" | "fre" => "fra",
         "de" | "ger" => "deu",
@@ -175,12 +175,16 @@ pub fn default_subtitle(state: &State, id: &str, source: &Value, tracks: &[Value
                 if index < 0 || (external && track["text"] != true) {
                     return None;
                 }
-                let code = track["language"].as_str()?.to_ascii_lowercase();
+                let code = track["language"].as_str()?.to_lowercase();
                 let rank = order
                     .split(',')
                     .position(|want| language(want) == language(&code))?;
                 Some((
-                    (rank, external != external_first, track["forced"] == true),
+                    (
+                        rank,
+                        (track["forced"] == true) != (settings["preferForced"] == true),
+                        external != external_first,
+                    ),
                     index,
                 ))
             })
@@ -239,6 +243,44 @@ fn plain_subtitle(text: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&amp;", "&")
+}
+
+pub fn decode_caption(bytes: &[u8], track: &Value, repair: bool) -> Result<String, String> {
+    let utf8 = std::str::from_utf8(bytes);
+    if repair && language(&string_of(track, "language").to_lowercase()) == "ell" {
+        // Some providers wrap CP1253 bytes as Latin-1 before serving UTF-8.
+        // Leave genuine Unicode (including mixed Greek and Latin) untouched.
+        let raw;
+        let input = if let Ok(text) = utf8 {
+            let Ok(latin) = text
+                .trim_start_matches('\u{feff}')
+                .chars()
+                .map(|c| u8::try_from(c as u32))
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                return Ok(text.to_owned());
+            };
+            raw = latin;
+            &raw[..]
+        } else {
+            bytes
+        };
+        if let Some(decoded) =
+            encoding_rs::WINDOWS_1253.decode_without_bom_handling_and_without_replacement(input)
+        {
+            if decoded
+                .chars()
+                .filter(|c| ('α'..='ω').contains(c) || ('Α'..='Ω').contains(c))
+                .take(3)
+                .count()
+                == 3
+            {
+                return Ok(decoded.into_owned());
+            }
+        }
+    }
+    utf8.map(str::to_owned)
+        .map_err(|_| "Cannot decode subtitle text.".into())
 }
 
 pub fn parse_vtt(text: &str) -> Vec<Value> {

@@ -1153,6 +1153,7 @@ ShellRoot {
        var menu=movie.data.find(x=>x.objectName==="finarchyPosterMenu")
        movie.children.find(x=>x.objectName==="finarchyPosterMore").clicked()
        harness.verify(menu.commands.length===11,"poster menu contains all eleven Jellyfin actions")
+       harness.verify(menu.itemAt(0).objectName==="posterAction_play" && menu.itemAt(menu.count-1).objectName==="posterAction_delete","poster playback first and destructive action last")
        harness.verify(menu.x>0,"three-dot button anchors menu to its poster")
        menu.close()
        var continueRow=harness.find(page,x=>x.objectName==="finarchyContinueAfterLibraries")
@@ -2089,12 +2090,31 @@ ShellRoot {
         harness.verify(page.objectName==="finarchyProfile"&&page.selectedTab===4&&page.preferencesEditor.objectName==="finarchyNativePreferences","All settings opens native Display without a browser handoff")
         harness.verify(page.preferencesEditor.descriptors.length===2&&!page.dirty,"native Display starts clean with actual app controls")
         harness.capture("native-settings-display")
+        var search=harness.find(page,x=>x.objectName==="settingsSearch"), count=fake.profileRequests.length
+        search.text="cache"
+        var oldUser=fake.userId
+        fake.userId="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        harness.verify(search.text==="" && !search.matches.length,"switching accounts clears search results")
+        fake.userId=oldUser
+        pointer.keyClick(Qt.Key_F,Qt.ControlModifier,0)
+        harness.verify(search.activeFocus,"Ctrl+F focuses Settings search")
+        search.text="show subtitles"
+        harness.verify(search.matches.some(r=>r.key==="SubtitleMode" && r.tab===3),"shared control matches its displayed label")
+        pointer.keyClick(Qt.Key_Escape,Qt.NoModifier,0)
+        harness.verify(!search.text && fake.profileOpen,"Escape dismisses results without leaving Settings")
+        search.text="dashboard"
+        harness.verify(!search.matches.length,"settings search excludes administrative routes")
+        search.text="second captions"
+        harness.verify(search.matches[0].key==="subtitleTiming","caption alias finds session controls")
+        search.text="Greek priority"
+        harness.verify(search.matches[0].key==="subtitleLanguages" && fake.profileRequests.length===count,"search finds device language order without writes")
         harness.find(page,x=>x.objectName==="policyField_showYears").checked=false
-        page.requestTab(5)
+        search.choose(0)
         harness.verify(page.pendingAction==="tab"&&page.selectedTab===4,"native settings protect drafts when switching sections")
         page.data.find(x=>x.objectName==="profileConfirmation").reject()
+        harness.verify(page.dirty && page.selectedTab===4,"cancelled search navigation preserves draft")
         page.preferencesEditor.requestSave()
-        harness.verify(page.pendingAction==="preferences","native device settings require explicit save confirmation")
+        harness.verify(page.pendingAction==="preferences" && page.confirmationText.includes("On → Off"),"native confirmation reviews changed values")
         page.data.find(x=>x.objectName==="profileConfirmation").accept()
       }else if(step===80){
         var page=harness.currentPage(),saved=fake.profileRequests.slice(-1)[0]
@@ -2104,6 +2124,13 @@ ShellRoot {
       }else if(step===81){
         var page=harness.currentPage()
         harness.verify(page.preferencesEditor.descriptors.length===4,"native Home exposes only supported section controls")
+        var order=harness.find(page,x=>x.objectName==="finarchyHomeOrder")
+        order.move(0,1)
+        var draft=order.rows.slice()
+        page.requestTab(7)
+        page.data.find(x=>x.objectName==="profileConfirmation").reject()
+        harness.verify(page.dirty && JSON.stringify(order.rows)===JSON.stringify(draft),"cancel preserves Home order")
+        order.reset()
         harness.find(page,x=>x.objectName==="policyField_continueFirst").checked=true
         page.preferencesEditor.requestSave();page.data.find(x=>x.objectName==="profileConfirmation").accept()
       }else if(step===82){
@@ -2120,11 +2147,15 @@ ShellRoot {
         volume.text="45"
         page.preferencesEditor.requestSave();page.data.find(x=>x.objectName==="profileConfirmation").accept()
       }else if(step===84){
-        harness.currentPage().requestTab(7)
+        var search=harness.find(harness.currentPage(),x=>x.objectName==="settingsSearch")
+        search.forceActiveFocus()
+        search.text="Greek priority"
+        pointer.keyClick(Qt.Key_Return,Qt.NoModifier,0)
       }else if(step===85){
         var page=harness.currentPage()
         harness.verify(page.preferencesEditor.descriptors.length===8,"native Subtitles exposes selection and appearance controls")
         var languages=harness.find(page,x=>x.objectName==="policyField_subtitleLanguages")
+        harness.verify(languages.focus,"search focuses the requested language control")
         languages.text="eng,,ell"
         harness.verify(page.preferencesEditor.changes()===null && !!fake.profileError,"malformed subtitle language order blocks saving")
         languages.text=" ENG,Ell "

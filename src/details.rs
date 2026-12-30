@@ -167,17 +167,72 @@ pub fn subtitle(state: &State, params: &Value) -> Result<Value, String> {
         .iter()
         .find(|track| track["index"].as_i64() == Some(index))
         .ok_or("Subtitle track not found.")?;
+    read_cues(
+        state,
+        &playing.item_id,
+        &playing.media_source_id,
+        index,
+        track,
+        false,
+    )
+}
+
+pub fn subtitle_preview(state: &State, params: &Value) -> Result<Value, String> {
+    let id = string_of(params, "itemId");
+    let index = params["index"]
+        .as_i64()
+        .filter(|n| *n >= 0)
+        .ok_or("Invalid subtitle index.")?;
+    let user = crate::account::current_user(state)?;
+    if !crate::servers::same(&string_of(&user, "Id"), &state.config.user_id)
+        || user["Policy"]["EnableMediaPlayback"] != true
+        || user["Policy"]["IsDisabled"] == true
+    {
+        return Err("Playback permission required.".into());
+    }
+    let item = fetch_item(state, &id)?;
+    if !crate::servers::same(&id, &string_of(&item, "Id"))
+        || item["MediaType"] != "Video"
+        || item["IsFolder"] == true
+    {
+        return Err("Video unavailable.".into());
+    }
+    let source = crate::cinema::source(&item, params)?;
+    let streams = source
+        .get("MediaStreams")
+        .or_else(|| item.get("MediaStreams"))
+        .and_then(Value::as_array)
+        .ok_or("No subtitle tracks.")?;
+    let tracks = media::subtitle_tracks(streams);
+    let track = tracks
+        .iter()
+        .find(|t| t["index"] == index)
+        .ok_or("Subtitle track not found.")?;
+    read_cues(state, &id, &string_of(source, "Id"), index, track, true)
+}
+
+fn read_cues(
+    state: &State,
+    id: &str,
+    source: &str,
+    index: i64,
+    track: &Value,
+    preview: bool,
+) -> Result<Value, String> {
     if track["text"] != true {
         return Err("This image-based subtitle must be decoded by the player. External image-based subtitles are not supported.".into());
     }
-    if !media::valid_id(&playing.media_source_id) {
+    if index < 0 || !media::valid_id(source) || !media::valid_id(id) {
         return Err("No media source available for subtitle extraction.".into());
     }
     let url = format!(
         "{}/Videos/{}/{}/Subtitles/{}/0/Stream.vtt",
-        state.config.server, playing.item_id, playing.media_source_id, index
+        state.config.server, id, source, index
     );
-    let response = ureq::get(&url)
+    let response = ureq::AgentBuilder::new()
+        .redirects(0)
+        .build()
+        .get(&url)
         .set(
             "Authorization",
             &format!(
@@ -188,16 +243,30 @@ pub fn subtitle(state: &State, params: &Value) -> Result<Value, String> {
         .timeout(Duration::from_secs(60))
         .call()
         .map_err(http_error)?;
-    let mut body = String::new();
+    if response.status() != 200 {
+        return Err("Subtitle unavailable.".into());
+    }
+    let mut bytes = Vec::new();
     response
         .into_reader()
         .take(10 * 1024 * 1024 + 1)
-        .read_to_string(&mut body)
+        .read_to_end(&mut bytes)
         .map_err(|_| "Cannot decode subtitle text.".to_string())?;
-    if body.len() > 10 * 1024 * 1024 {
+    if bytes.len() > 10 * 1024 * 1024 {
         return Err("The subtitle file exceeds the 10 MiB limit.".into());
     }
-    let cues = media::parse_vtt(&body);
+    let body = media::decode_caption(
+        &bytes,
+        track,
+        crate::client_settings::load(state).unwrap_or_default()["repairGreek"] == true,
+    )?;
+    let mut cues = media::parse_vtt(&body);
+    if preview {
+        cues.truncate(3);
+        for cue in &mut cues {
+            cue["text"] = json!(string_of(cue, "text").chars().take(240).collect::<String>());
+        }
+    }
     if cues.is_empty()
         && !body
             .trim_start_matches('\u{feff}')

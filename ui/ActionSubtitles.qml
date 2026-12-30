@@ -31,7 +31,15 @@ Column {
     }
   }
   DetailText { width: parent.width; text: qsTr("Embedded subtitle tracks are part of the video file and cannot be deleted separately.") }
-  Controls.TextField { id: language; width: parent.width; text:"ell"; placeholderText:qsTr("Three-letter language code: ell, eng, …"); maximumLength:3 }
+  Flow {
+    width: parent.width; spacing: Style.space(8)
+    Button { text: qsTr("Ελληνικά"); bordered:true; onClicked:language.text="ell" }
+    Button { text: qsTr("English"); bordered:true; onClicked:language.text="eng" }
+  }
+  Controls.TextField {
+    id: language; width: parent.width; text:"ell"; placeholderText:qsTr("Three-letter language code: ell, eng, …"); maximumLength:3
+    onTextChanged: { root.searched=false; root.results=[] }
+  }
   Controls.CheckBox { id: forced; text:qsTr("Forced subtitle (for uploads)") }
   Controls.CheckBox { id: hearing; text:qsTr("Hearing impaired (for uploads)") }
   Flow {
@@ -41,8 +49,16 @@ Column {
     Button {
       text:qsTr("Search subtitle providers")
       bordered:true
-      enabled:!root.service.actionLoading
-      onClicked:{root.searched=true;root.service.actionRequest("subtitles.search",{language:language.text},function(result){root.results=result.results||[]})}
+      enabled:!root.service.actionLoading && /^[a-zA-Z]{3}$/.test(language.text)
+      onClicked: {
+        var code=language.text
+        root.results=[]; root.searched=false
+        root.service.actionRequest("subtitles.search",{language:code.toLowerCase()},function(result){
+          if (!root || code!==language.text) return
+          root.searched=true
+          root.results=result.results||[]
+        })
+      }
     }
   }
   DetailText { width:parent.width; visible:root.searched&&root.results.length===0&&!root.service.actionLoading; text:qsTr("No subtitles were returned by the configured providers.") }

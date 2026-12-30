@@ -33,7 +33,7 @@ Column {
   function requestSave() {
     if(!canEdit || service.profileBusy) return
     var patch=changes()
-    if(patch) page.confirm("policy",qsTr("Save %1 permission change(s) to your Jellyfin account? Access restrictions may affect playback or signing in. Your own administrator access and active-account status remain protected.").arg(Object.keys(patch).length))
+    if(patch) page.confirm("policy",qsTr("Save %1 permission change(s) to your Jellyfin account? Access restrictions may affect playback or signing in. Your own administrator access and active-account status remain protected.").arg(Object.keys(patch).length) + fields.summary(patch))
   }
   function submit() {
     if(!canEdit) return

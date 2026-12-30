@@ -95,25 +95,27 @@ ShellRoot {
       test.verify(pointer.mouseClick(card, menu.x+menu.width/2, menu.y+menu.height/2, Qt.LeftButton, Qt.NoModifier, 0)
         && mock.menuCalls === 1, "poster menu remains actionable")
       var popup = card.data.find(x => x.objectName === "finarchyPosterMenu")
-      test.verify(popup.itemAt(0).text === "Remove from favorites"
-        && !popup.itemAt(1).enabled && popup.itemAt(2).enabled, "menu reflects watched and favorite state")
-      popup.itemAt(0).triggered()
-      popup.itemAt(2).triggered()
+      test.verify(popup.itemAt(0).objectName === "posterAction_play" && mock.playCalls === 1,
+        "opening menu offers playback first without starting it")
+      test.verify(popup.itemAt(1).text === "Remove from favorites"
+        && !popup.itemAt(2).enabled && popup.itemAt(3).enabled, "menu reflects watched and favorite state")
+      popup.itemAt(1).triggered()
+      popup.itemAt(3).triggered()
       test.verify(mock.userWrites.length===2 && mock.userWrites[0].kind==="favorite"
         && !mock.userWrites[0].enabled && mock.userWrites[1].kind==="played"
         && !mock.userWrites[1].enabled, "menu removes favorite and marks exact item unwatched")
       popup.resolvedEntry={id:"other",type:"Episode",played:false,favorite:false}
-      test.verify(!popup.favoriteAction && popup.itemAt(1).enabled
-        && !popup.itemAt(2).enabled, "episode hides favorites but offers watched actions")
-      popup.itemAt(1).triggered()
+      test.verify(!popup.favoriteAction && popup.itemAt(2).enabled
+        && !popup.itemAt(3).enabled, "episode hides favorites but offers watched actions")
+      popup.itemAt(2).triggered()
       test.verify(mock.userWrites[2].id==="other" && mock.userWrites[2].enabled, "watched command targets the menu item")
       ;["Season","Series","Movie"].forEach(function(kind) {
         popup.resolvedEntry={id:kind,type:kind,played:false,favorite:false}
         test.verify(popup.userActions && popup.favoriteAction===(kind!=="Season")
-          && popup.itemAt(1).enabled && !popup.itemAt(2).enabled,
+          && popup.itemAt(2).enabled && !popup.itemAt(3).enabled,
           kind+" has watched actions and the correct favorite availability")
         popup.resolvedEntry={id:kind,type:kind,played:true,favorite:true}
-        test.verify(!popup.itemAt(1).enabled && popup.itemAt(2).enabled,
+        test.verify(!popup.itemAt(2).enabled && popup.itemAt(3).enabled,
           kind+" can be marked unwatched after being watched")
       })
       if (popup) popup.close()
@@ -207,8 +209,8 @@ ShellRoot {
          var more=test.find(tile,"finarchyPosterMore")
          pointer.mouseClick(more,more.width/2,more.height/2,Qt.LeftButton,Qt.NoModifier,0)
          var popup=tile.data.find(x=>x.objectName==="finarchyPosterMenu")
-         test.verify(popup.visible&&popup.itemAt(1).enabled,"watched action opens from a poster while scrolled down")
-         popup.itemAt(1).triggered();popup.close()
+         test.verify(popup.visible&&popup.itemAt(2).enabled,"watched action opens from a poster while scrolled down")
+         popup.itemAt(2).triggered();popup.close()
          test.verify(state.userParams.itemId===test.markedId&&state.userParams.kind==="played","watched action targets the scrolled-to poster")
          grid.contentY+=55
          test.offsetBeforeUpdate=offset()

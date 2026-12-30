@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0-stage.2 — Settings and menus
+
+- Search device and account preferences with Ctrl+F and jump to a control.
+- Review changes before saving and find both subtitle selectors together.
+- Play or resume from poster menus, with deletion separated at the end.
+
+## 0.7.0-stage.1 — Advanced subtitles
+
+- Preview text cues and access Jellyfin subtitle providers from Details.
+- Pair a second online text track with the primary track and adjust timing separately.
+- Add optional Greek encoding repair and forced-track priority.
+
 ## 0.6.0 — Smarter Home
 
 - Prioritize unfinished titles, blend recommendations across recent watches and personalize Spotlight.

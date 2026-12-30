@@ -325,7 +325,7 @@ class ProtocolTest(unittest.TestCase):
                     self.send_response(200)
                     self.send_header("Content-Type", "text/vtt; charset=utf-8")
                     self.end_headers()
-                    self.wfile.write("WEBVTT\n\n00:01.000 --> 00:03.500\n<i>Γεια σου</i> &amp; hello\n".encode())
+                    self.wfile.write(getattr(fixture,"caption_bytes","WEBVTT\n\n00:01.000 --> 00:03.500\n<i>Γεια σου</i> &amp; hello\n".encode()))
                     return
                 if "/Views" in self.path:
                     body = {"Items":fixture.views}
@@ -2636,7 +2636,7 @@ class ProtocolTest(unittest.TestCase):
         self.prepare_stored_preferences()
         p=self.call("profile",{"action":"get"})["result"]
         self.assertEqual(p["clientSettings"]["defaultVolume"],80)
-        self.assertEqual(len(p["clientSettingsFields"]),39)
+        self.assertEqual(len(p["clientSettingsFields"]),41)
         self.assertTrue(p["clientSettings"]["autoplayNext"])
         self.assertEqual({f["section"] for f in p["clientSettingsFields"]},{4,5,6,7,8,9})
         self.assertEqual(self.call("status")["result"]["clientSettings"],p["clientSettings"])
@@ -3091,6 +3091,36 @@ class ProtocolTest(unittest.TestCase):
         series = self.call("details", {"itemId": "eee"})["result"]
         self.assertEqual(len(series["children"]), 1)
         self.assertIn("error", self.call("details", {"itemId": "bad?query=1"}))
+
+    def test_subtitle_preview_greek_and_permission(self):
+        track=self.movie["MediaSources"][0]["MediaStreams"][1]
+        track["Language"]="el-GR"
+        args={"itemId":"abc","editionId":"abc","index":2}
+        self.caption_bytes=("WEBVTT\n\n"+"00:01.000 --> 00:03.500\n<i>Καλημέρα</i>\n\n"*5).encode("cp1253")
+        self.assertIn("error",self.call("subtitlePreview",args))
+        self.native_settings_save({"repairGreek":True})
+        for data in (self.caption_bytes,self.caption_bytes.decode("latin1").encode(),self.caption_bytes.decode("cp1253").encode()):
+            self.caption_bytes=data
+            rows=self.call("subtitlePreview",args)["result"]["cues"]
+            self.assertEqual([x["text"] for x in rows],["Καλημέρα"]*3)
+        self.assertIsNone(self.call("status")["result"]["playing"])
+        self.requests.clear()
+        for patch in ({"editionId":"ddd"},{"index":0},{"index":-1},{"itemId":"../abc"}):
+            self.assertIn("error",self.call("subtitlePreview",{**args,**patch}))
+        self.policy["EnableMediaPlayback"]=False
+        self.assertIn("error",self.call("subtitlePreview",args))
+        self.assertFalse(any("/Subtitles/" in path for path in self.requests))
+        self.assertFalse(self.writes)
+
+    def test_subtitle_forced_within_language(self):
+        tracks=self.movie["MediaSources"][0]["MediaStreams"]
+        tracks[1].update(Language="gre",IsForced=False)
+        tracks[2].update(Language="Ελληνικά",IsForced=True)
+        self.native_settings_save({"autoSubtitles":True,"preferForced":True})
+        self.assertEqual(self.call("details",{"itemId":"abc"})["result"]["selectedSubtitle"],3)
+        tracks[2]["Language"]="eng"
+        self.assertEqual(self.call("details",{"itemId":"abc"})["result"]["selectedSubtitle"],2)
+        self.assertFalse(self.writes)
 
     def test_subtitle_tracks_and_safe_webvtt(self):
         self.assertIn("error", self.call("subtitle", {"itemId": "abc", "index": 2}))

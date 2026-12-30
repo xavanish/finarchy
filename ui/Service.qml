@@ -1538,7 +1538,10 @@ Item {
     if (root.detail && root.detail.id === id) {
       var generation = root._detailGeneration
       call("details", detailsParams(id), function(result, error) {
-        if (!error && generation === root._detailGeneration && root.detail && root.detail.id === id) root.detail = result
+        if (!error && generation === root._detailGeneration && root.detail && root.detail.id === id) {
+          root.detail = result
+          if (root.actionMode === "subtitles") root.selectedSubtitle = result.selectedSubtitle ?? -1
+        }
       })
     }
     if (!keepOpen) closeItemAction()

@@ -260,6 +260,13 @@ Item {
     anchors.centerIn:parent; visible:!root.ready
     text:qsTr("Opening video…"); color:"white"
   }
+  SecondCaption {
+    tools: captionTools
+    positionMs: root.position
+    primaryAtTop: root.prefs.subtitlePosition === "Top"
+    bottomInset: transport.visible ? transport.height : 0
+  }
+  readonly property alias captionTools: tools
   Rectangle {
     id:transport
     anchors { left:parent.left; right:parent.right; bottom:parent.bottom }
@@ -393,6 +400,7 @@ Item {
           service: root.service
           session: root.session
           audioIndex: root.audio
+          primaryIndex: root.subtitle
           resolution: root.state.width && root.state.height ? root.state.width+"×"+root.state.height : ""
           bufferStatus: root.state["paused-for-cache"] ? qsTr("Buffering…")
             : qsTr("Buffered: %1 s").arg(Number(root.state["demuxer-cache-duration"] || 0).toFixed(1))
