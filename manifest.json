@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.xavanish.finarchy",
   "name": "Finarchy",
-  "version": "0.6.0-stage.1",
+  "version": "0.6.0",
   "author": "Avanish",
   "license": "MIT",
   "keepLoaded": true,

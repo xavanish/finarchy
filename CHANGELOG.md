@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0-stage.1 — Smarter Home
+## 0.6.0 — Smarter Home
 
 - Prioritize unfinished titles, blend recommendations across recent watches and personalize Spotlight.
 - Add independently configurable Continue a Series, Recently Released and Rediscover rows.

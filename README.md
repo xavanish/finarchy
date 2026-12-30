@@ -2,15 +2,17 @@
 
 **A native Jellyfin client for the Omarchy bar.** Browse movies and shows, pick up where you left off, and watch in a window that follows your active Omarchy theme.
 
-**v0.6.0-stage.1 · [Smarter Home](docs/staging.md)** · [Playback compatibility](docs/media-privacy.md) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
+**v0.6.0 · [Smarter Home](docs/smarter-home.md)** · [Playback compatibility](docs/media-privacy.md) · [User guide](docs/user-guide.md) · [Changelog](CHANGELOG.md) · [MIT](LICENSE)
 
 Finarchy keeps Jellyfin credentials out of player and library artwork URLs. **Copy Jellyfin Link** copies a web link that requires the recipient’s own Jellyfin access.
 
 ![Spotlight featuring The Last Horizon above Continue watching and My libraries](docs/screenshots/home.webp)
 
-This branch includes the [staging helper](prebuilt/README.md) for Linux x86‑64. Open **Settings → Home** to arrange Recently Released, Rediscover and Continue a Series, or turn off personalized Spotlight picks.
+## What’s new in 0.6.0
 
-## What’s new in 0.5.0
+Open **Settings → Home** to arrange Recently Released, Rediscover and Continue a Series, or turn off personalized Spotlight picks.
+
+## Playback, details and performance
 
 - **Cinematic details.** Show full-width backdrops, original title logos and attributed ratings. Explore cast and crew filmographies, related titles, available editions, local trailer previews and responsive season and episode grids.
 - **Intelligent playback.** Remember audio, subtitle size and delay per movie or episode. Use optional **Auto** quality, automatic intro and credits skips for a series, playback diagnostics and Qt reconnect for finite HLS streams.
@@ -134,7 +136,7 @@ In Omarchy’s **Add Plugin** menu, enter `https://github.com/xavanish/finarchy.
 omarchy plugin add https://github.com/xavanish/finarchy.git --enable
 ```
 
-The Add Plugin command installs public `main`. For this staging branch, follow the [staging guide](docs/staging.md). Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
+This source build requires `make install`. Playback uses Qt Multimedia with FFmpeg (`qt6-multimedia-ffmpeg` on Arch).
 
 ### Optional embedded mpv player
 

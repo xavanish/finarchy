@@ -1,6 +1,6 @@
-# Smarter Home · `0.6.0-stage.1`
+# Smarter Home · `0.6.0`
 
-Check out `staging/0.6.0` to use the bundled Linux x86‑64 helper. If you have
+If you have
 a local `bin/finarchy` override, rebuild it with `make install` before restarting the shell.
 In **Profile → All settings → Home**, move or hide any of the eleven rows.
 Existing layouts keep their order and get the three new rows at the end.
