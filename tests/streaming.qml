@@ -119,6 +119,12 @@ ShellRoot {
             var tools=harness.player.playbackTools
             harness.find(harness.player,"finarchyPlaybackOptions").clicked()
             harness.verify(harness.player.playbackPopup.visible && harness.find(tools,"finarchyDiagnostics").text.includes("Transcode"),"settings show HLS diagnostics")
+            const timing=harness.player.sessionControls
+            timing.startSection()
+            timing.setRate(1.25)
+            harness.verify(!timing.repeatAllowed && timing.markA<0 && timing.canSeek && harness.player.sample().playbackRate===1.25,
+              "HLS supports speed and time jumps without repeated segment seeks")
+            timing.setRate(1)
             harness.verify(tools.skipTarget(4000,12000,true)===-1,"automatic skipping defaults off")
             tools.choose("skipIntro",true)
             harness.verify(tools.skipTarget(4000,12000,false)===-1 && tools.skipTarget(4000,12000,true)===7000

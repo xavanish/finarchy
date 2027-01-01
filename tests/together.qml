@@ -87,6 +87,12 @@ ShellRoot {
         break
       case 2:
         if (!p || !host.sent.includes("ready")) return
+        test.check(!a.desktopPlayback.solo && !a.desktopPlayback.mediaEnabled,"no solo desktop commands during group playback")
+        p.sessionControls.arm(5)
+        p.sessionControls.setRate(2)
+        p.sessionControls.startSection()
+        test.check(!p.sessionControls.solo && !p.sessionControls.deadline && u.playbackRate===1 &&
+          p.sessionControls.markA<0,"solo controls cannot change group playback")
         test.check(Math.abs(host.together.offset-2000)<300 && u.position<500,"server clock offset and queue position override individual resume")
         test.find(two,"finarchyJoinGroup").clicked()
         break

@@ -32,7 +32,7 @@ fn administrator(state: &State) -> Result<(), String> {
         return Err("Not signed in.".into());
     }
     let user = get(state, "/Users/Me")?;
-    if user["Policy"]["IsAdministrator"] != true || user["Policy"]["IsDisabled"] == true {
+    if !crate::account::active_administrator(state, &user) {
         return Err("The server dashboard is only available to active administrators.".into());
     }
     Ok(())
@@ -91,6 +91,108 @@ fn session_artwork(state: &State, item: &Value) -> Vec<String> {
     urls
 }
 
+// A stale TranscodingInfo object can outlive playback. Only interpret it
+// for sessions explicitly marked Transcode by Jellyfin.
+fn method(session: &Value) -> &'static str {
+    if !session["NowPlayingItem"].is_object() {
+        return "Idle";
+    }
+    match session["PlayState"]["PlayMethod"].as_str() {
+        Some("DirectPlay") => "DirectPlay",
+        Some("DirectStream") => "DirectStream",
+        Some("Transcode") => "Transcode",
+        _ => "Unknown",
+    }
+}
+
+fn output_bitrate(info: &Value) -> Option<u64> {
+    info["Bitrate"]
+        .as_u64()
+        .filter(|n| (1..=1_000_000_000).contains(n))
+}
+
+fn transcode_details(session: &Value) -> Value {
+    let info = &session["TranscodingInfo"];
+    if method(session) != "Transcode" || !info.is_object() {
+        return Value::Null;
+    }
+    // Group known reasons only. Do not copy arbitrary server error text,
+    // command lines, device identifiers or source URLs into the UI.
+    let mut reasons = Vec::new();
+    for reason in info["TranscodeReasons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(32)
+    {
+        let category = match reason.as_str().unwrap_or_default() {
+            "ContainerNotSupported" => "container",
+            "VideoCodecNotSupported"
+            | "VideoProfileNotSupported"
+            | "VideoLevelNotSupported"
+            | "VideoBitDepthNotSupported"
+            | "VideoRangeTypeNotSupported"
+            | "VideoResolutionNotSupported"
+            | "VideoFramerateNotSupported"
+            | "VideoCodecTagNotSupported" => "video",
+            "AudioCodecNotSupported"
+            | "AudioChannelsNotSupported"
+            | "AudioSampleRateNotSupported"
+            | "AudioProfileNotSupported"
+            | "AudioIsExternal"
+            | "AudioBitDepthNotSupported" => "audio",
+            "SubtitleCodecNotSupported" | "SubtitleIsExternal" => "subtitles",
+            "VideoBitrateNotSupported"
+            | "AudioBitrateNotSupported"
+            | "BitrateTooHigh"
+            | "ContainerBitrateExceedsLimit" => "bitrate",
+            "DirectPlayError" => "directPlay",
+            _ => continue,
+        };
+        if !reasons.contains(&category) {
+            reasons.push(category);
+        }
+    }
+    let dimension = |key: &str| info[key].as_u64().filter(|v| (1..=16384).contains(v));
+    json!({"videoDirect":info["IsVideoDirect"].as_bool(),"audioDirect":info["IsAudioDirect"].as_bool(),
+           "bitrate":output_bitrate(info),"width":dimension("Width"),"height":dimension("Height"),
+           "reasons":reasons})
+}
+
+fn playback_summary(sessions: &[Value]) -> Value {
+    let (mut direct, mut stream, mut transcode, mut unknown, mut paused) = (0, 0, 0, 0, 0);
+    let (mut video_encodes, mut rated, mut output) = (0, 0, 0_u64);
+    for session in sessions {
+        let mode = method(session);
+        if mode == "Idle" {
+            continue;
+        }
+        if session["PlayState"]["IsPaused"] == true {
+            paused += 1;
+            continue;
+        }
+        match mode {
+            "DirectPlay" => direct += 1,
+            "DirectStream" => stream += 1,
+            "Transcode" => {
+                transcode += 1;
+                let info = &session["TranscodingInfo"];
+                if info["IsVideoDirect"] == false {
+                    video_encodes += 1;
+                }
+                if let Some(rate) = output_bitrate(info) {
+                    rated += 1;
+                    output += rate;
+                }
+            }
+            _ => unknown += 1,
+        }
+    }
+    json!({"playing":direct+stream+transcode+unknown,"paused":paused,
+           "directPlay":direct,"directStream":stream,"transcoding":transcode,"unknown":unknown,
+           "videoEncodes":video_encodes,"ratedTranscodes":rated,"outputBitrate":output})
+}
+
 fn session_row(state: &State, session: &Value) -> Value {
     let item = &session["NowPlayingItem"];
     let play_state = &session["PlayState"];
@@ -110,6 +212,7 @@ fn session_row(state: &State, session: &Value) -> Value {
         "type":text(item,"Type"),"series":text(item,"SeriesName"),
         "season":episode_number("ParentIndexNumber"),"episode":episode_number("IndexNumber"),
         "playing":playing,"paused":playing && play_state["IsPaused"] == true,
+        "method":method(session),"transcode":transcode_details(session),
         "durationMs":duration_ms,"positionMs":position_ms,
         "artwork":if playing {session_artwork(state,item)}else{Vec::new()}
     })
@@ -195,7 +298,9 @@ pub fn overview(state: &State, params: &Value) -> Result<Value, String> {
     administrator(state)?;
     Ok(
         json!({"server":{"name":text(&info,"ServerName"),"version":text(&info,"Version"),
-        "operatingSystem":text(&info,"OperatingSystem"),"architecture":text(&info,"SystemArchitecture")},
+        "operatingSystem":text(&info,"OperatingSystem"),"architecture":text(&info,"SystemArchitecture"),
+        "pendingRestart":info["HasPendingRestart"].as_bool()},
+        "playback":playback_summary(session_list),
         "sessions":session_rows,"sessionTotal":session_list.len(),
         "activity":entries,"activityTotal":activity["TotalRecordCount"].as_u64().unwrap_or(0)}),
     )

@@ -110,7 +110,10 @@ Controls.Dialog {
           ] },
           { title: qsTr("Playback"), shortcuts: [
             { action: qsTr("Play or pause"), keys: [qsTr("Space")] },
+            { action: qsTr("Picture-in-picture (solo playback)"), keys: ["Ctrl+P"] },
             { action: qsTr("Seek backward or forward"), keys: ["←", "→"] },
+            { action: qsTr("Slower, faster, normal speed"), keys: ["[", "]", "\\"] },
+            { action: qsTr("Set A, loop to B, clear loop"), keys: ["L"] },
             { action: qsTr("Skip intro or recap when offered"), keys: ["S"] }
           ] }
         ]

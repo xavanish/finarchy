@@ -202,6 +202,11 @@ pub fn request(state: &State, params: &Value) -> Result<Value, String> {
     if !media::valid_id(&id) {
         return Err("Jellyfin did not return a valid current user ID.".into());
     }
+    if !crate::account::matches_account(state, &user) {
+        return Err(
+            "The signed-in account changed. Sign in again before accessing this profile.".into(),
+        );
+    }
     if action == "get" {
         return details(state, &user);
     }

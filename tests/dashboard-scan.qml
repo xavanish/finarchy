@@ -53,7 +53,12 @@ ShellRoot {
       } else if(params.action==="scanAll") {
         postCallback=callback
       } else {
-        callback({server:{name:"Synthetic server"},sessions:[],sessionTotal:0,activity:[]},"")
+        callback({server:{name:"Synthetic server",pendingRestart:true},sessionTotal:3,
+          playback:{playing:1,paused:1,transcoding:1,directPlay:0,directStream:0,videoEncodes:1,ratedTranscodes:1,outputBitrate:4500000},
+          sessions:[{playing:true,method:"Transcode",transcode:{videoDirect:false,audioDirect:true,
+            width:1920,height:1080,bitrate:4500000,reasons:["subtitles","bitrate"]}},
+            {playing:true,paused:true,method:"Transcode"},{playing:false}],
+          activity:[{severity:"Warning"},{severity:"Info"},{severity:"Error"}]},"")
       }
     }
   }
@@ -70,6 +75,25 @@ ShellRoot {
       try {
         if(harness.phase===0) {
           if(!service.dashboardOpen || !service.dashboardData || !service.dashboardScanStatus)return
+          const before=service.calls.length
+          harness.verify(service.dashboardData.receivedAt>0 &&
+            harness.find(dashboard,"dashboardTranscodeRate").text.includes("4.50 Mb/s") &&
+            harness.find(dashboard,"dashboardRestartAdvice").text.includes("paused"),"snapshot reports bitrate and warns before maintenance")
+          const details=harness.find(dashboard,"dashboardDeviceMethod").text
+          harness.verify(details.includes("1920×1080") && details.includes("Video converted") &&
+            details.includes("Audio copied") && details.includes("subtitle compatibility"),"device explains transcode")
+          for (const key of ["transcode","active","paused","idle","all"]) {
+            harness.find(dashboard,"dashboardFilter_"+key).clicked()
+            harness.verify(dashboard.filteredSessions.length===(key==="all"?3:1),"session filter "+key)
+          }
+          harness.find(dashboard,"dashboardIssuesOnly").clicked()
+          harness.verify(dashboard.issuesOnly && dashboard.issues.length===2 && service.calls.length===before,"filters use only local data")
+          const original=service.dashboardScanStatus
+          service.dashboardScanStatus={available:true,state:"Running"}
+          harness.verify(harness.find(dashboard,"dashboardScanAdvice").text.includes("overlap"),"scan overlap advice")
+          service.dashboardScanStatus={available:true,state:"Idle",lastResult:{status:"Failed"}}
+          harness.verify(harness.find(dashboard,"dashboardScanAdvice").text.includes("error"),"failed scan advice")
+          service.dashboardScanStatus=original
           var button=harness.find(dashboard,"dashboardScanAll")
           var dialog=harness.find(dashboard,"dashboardScanConfirmation")
           harness.verify(!dialog,"Dashboard no longer presents a scan confirmation dialog")

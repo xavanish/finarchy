@@ -14,12 +14,27 @@ Item {
   readonly property var sessions: overview.sessions || []
   readonly property var scanStatus: service.dashboardScanStatus || ({})
   property bool showAllSessions: false
+  property string sessionFilter: "all"
+  property bool issuesOnly: false
+  readonly property var filteredSessions: sessions.filter(s=>{
+    if (sessionFilter==="active") return s.playing && !s.paused
+    if (sessionFilter==="paused") return s.playing && s.paused
+    if (sessionFilter==="transcode") return s.playing && !s.paused && s.method==="Transcode"
+    if (sessionFilter==="idle") return !s.playing
+    return true
+  })
+  onSessionFilterChanged: showAllSessions=false
+  function isIssue(entry) {
+    return ["warn","warning","error","fatal","critical"].includes(String(entry.severity || "").toLowerCase())
+  }
+  readonly property var issues: (overview.activity || []).filter(entry=>isIssue(entry))
+  onIssuesChanged: if (!issues.length) issuesOnly=false
   readonly property int sessionPreviewLimit: devices.columns * (panels.columns === 2 ? 2 : 1)
 
   SettingsHeading {
     id: heading; objectName: "dashboardHeading"; width: parent.width
     title: qsTr("Server overview")
-    description: qsTr("Monitor connected devices, recent activity and library scans.")
+    description: qsTr("Check playback, server activity and library scans.")
   }
   Flow {
     id: toolbar
@@ -56,18 +71,50 @@ Item {
             DetailText { objectName: "dashboardServerName"; width: parent.width; text: String(root.serverInfo.name || qsTr("Jellyfin server")); color: Commons.Color.settings.text; font.pixelSize: Style.space(24); font.weight: Font.DemiBold }
             DetailText { width: parent.width; text: qsTr("Version %1  ·  %2  ·  %3").arg(root.serverInfo.version || "—").arg(root.serverInfo.operatingSystem || "—").arg(root.serverInfo.architecture || "—"); color: Commons.Color.settings.subtle }
           }
+          ServerInsights {
+            width: parent.width
+            visible: !!root.service.dashboardData
+            overview: root.overview
+            scan: root.scanStatus
+            issueCount: root.issues.length
+          }
           Column {
             objectName: "dashboardDevices"
             width: parent.width; visible: !!root.service.dashboardData
             spacing: Style.space(10)
             PanelTitle { text: qsTr("Devices") }
-            SecondaryText { text: qsTr("Who’s watching and on which device. Refresh to update this snapshot.") }
+            SecondaryText {
+              text: root.overview.sessionTotal>root.sessions.length
+                ? qsTr("Filters cover the first %1 of %2 sessions, with viewers first. Totals include all sessions.").arg(root.sessions.length).arg(root.overview.sessionTotal)
+                : qsTr("Choose a filter to inspect the current snapshot.")
+            }
+            Flow {
+              width: parent.width
+              spacing: Style.space(5)
+              visible: !!root.sessions.length
+              Repeater {
+                model: [{key:"all",label:qsTr("All")},{key:"active",label:qsTr("Playing")},
+                        {key:"transcode",label:qsTr("Transcoding")},{key:"paused",label:qsTr("Paused")},
+                        {key:"idle",label:qsTr("Idle")}]
+                Settings.Button {
+                  required property var modelData
+                  objectName: "dashboardFilter_"+modelData.key
+                  text: modelData.label
+                  selected: root.sessionFilter===modelData.key
+                  bordered: true
+                  Accessible.checkable: true
+                  Accessible.checked: selected
+                  onClicked: root.sessionFilter=modelData.key
+                }
+              }
+            }
+            SecondaryText { visible: root.sessions.length>0 && !root.filteredSessions.length; text: qsTr("No matching sessions in this snapshot.") }
             SecondaryText { visible: !root.sessions.length; text: qsTr("No connected sessions.") }
             Settings.Button {
               objectName: "dashboardShowSessions"
-              visible: root.sessions.length > root.sessionPreviewLimit
+              visible: root.filteredSessions.length > root.sessionPreviewLimit
               bordered: true
-              text: root.showAllSessions ? qsTr("Show fewer sessions") : qsTr("Show all %1 sessions").arg(root.sessions.length)
+              text: root.showAllSessions ? qsTr("Show fewer sessions") : qsTr("Show all %1 sessions").arg(root.filteredSessions.length)
               onClicked: root.showAllSessions = !root.showAllSessions
             }
             Grid {
@@ -75,7 +122,7 @@ Item {
               width: parent.width; spacing: Style.space(12)
               columns: width >= Style.space(750) ? 3 : width >= Style.space(420) ? 2 : 1
               Repeater {
-                model: root.showAllSessions ? root.sessions : root.sessions.slice(0,root.sessionPreviewLimit)
+                model: root.showAllSessions ? root.filteredSessions : root.filteredSessions.slice(0,root.sessionPreviewLimit)
                 DashboardDevice {
                   required property var modelData
                   session: modelData
@@ -135,23 +182,6 @@ Item {
               palette.highlight: Commons.Color.accent
             }
           }
-          Grid {
-            id: counters
-            width: parent.width; columns: width < Style.space(420) ? 1 : 3; spacing: Style.space(10)
-            visible: !!root.service.dashboardData
-            Repeater {
-              model: [{label:qsTr("Connected sessions"),value:root.overview.sessionTotal || 0},
-                      {label:qsTr("Playing in snapshot"),value:root.sessions.filter(s=>s.playing && !s.paused).length},
-                      {label:qsTr("Paused in snapshot"),value:root.sessions.filter(s=>s.playing && s.paused).length}]
-              Settings.Card {
-                required property var modelData
-                width: (counters.width-(counters.columns-1)*counters.spacing)/counters.columns
-                padding: Style.space(16); spacing: Style.space(6)
-                PanelTitle { text: Number(modelData.value).toLocaleString(Qt.locale(), "f", 0); font.pixelSize: Style.space(28) }
-                SecondaryText { text: modelData.label }
-              }
-            }
-          }
         }
         Settings.Card {
           id: activity
@@ -161,12 +191,19 @@ Item {
           PanelTitle { text: qsTr("Recent activity") }
           SecondaryText { text: qsTr("Latest 20 entries · detailed logs and private connection data are not shown") }
           SecondaryText { visible: !(root.overview.activity || []).length; text: qsTr("No recent activity.") }
+          Settings.Button {
+            objectName: "dashboardIssuesOnly"
+            visible: root.issues.length>0
+            bordered:true; selected:root.issuesOnly
+            text: root.issuesOnly ? qsTr("All activity") : qsTr("Issues only (%1)").arg(root.issues.length)
+            onClicked: root.issuesOnly=!root.issuesOnly
+          }
           Repeater {
-            model: root.overview.activity || []
+            model: root.issuesOnly ? root.issues : root.overview.activity || []
             Row {
               required property var modelData
               width: parent.width; spacing: Style.space(10)
-              Rectangle { width: Style.space(7); height: width; radius: width/2; y: Style.space(6); color: Commons.Color.settings.highlight }
+              Rectangle { width: Style.space(7); height: width; radius: width/2; y: Style.space(6); color: root.isIssue(modelData) ? Commons.Color.urgent : Commons.Color.settings.highlight }
               Column {
                 width: Math.max(1,parent.width-Style.space(17)); spacing: Style.space(4)
                 DetailText { width: parent.width; text: String(modelData.name || modelData.type || "—"); color: Commons.Color.settings.text }

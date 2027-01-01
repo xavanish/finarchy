@@ -22,8 +22,16 @@ Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
   separately initiates playback after the match succeeds.
 
 - `offline`: `action:"list"` returns `items` and `transfers` for the current
-  saved account. Other actions require `itemId`. `download` accepts an optional
+  saved account, plus `freeBytes`. `action:"transfers"` returns only
+  `transfers` and `freeBytes`, without enumerating saved titles. The UI
+  discards progress replies from a previous account or superseded list.
+  Other actions require `itemId`. `download` accepts an optional
   `subtitleIndex` and display `title`; `cancel` requests cancellation.
+  The season selector uses `offlineSeason` and optional `offlineNumber`
+  from child entries. It sends `expectedServer`, `expectedUser` and
+  `expectedSeason` with each `download`, omitting `subtitleIndex` to
+  resolve the track per episode. The worker rechecks membership against
+  the fresh item and rejects missing or virtual episodes before transfer.
   `play` accepts `fromStart` and returns a local file session with `offline:true`.
   Its `playback`, `subtitle` and `stop` calls use local data. `sync` compares
   pending progress to Jellyfin before updating. `keepLocal` and `keepServer`
@@ -88,7 +96,12 @@ Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
   immediately before one `POST /Library/Refresh`. Missing intent and unknown actions
   are rejected. Success means the scan request was accepted, not completed; no retry
   is issued automatically. Overview reads return allowlisted `server`, `sessions`,
-  `sessionTotal`, `activity`, and `activityTotal` fields.
+  `sessionTotal`, `playback`, `activity`, and `activityTotal` fields.
+  `server.pendingRestart` is nullable. `playback` counts all sessions before
+  the 100-card cap. `outputBitrate` sums reported bits per second across
+  `ratedTranscodes` active sessions. Each card includes `method` and nullable
+  `transcode` with bounded dimensions, bitrate, track copy flags and grouped
+  reasons. Only an explicit Transcode play method enables these details.
 - `libraries`: administrator-only `action` (`list`, `get`, `create`, `name.save`,
   `options.save`, `path.add`, `path.remove`, `scan`, `remove`). Reads run on bounded
   workers; writes remain ordered on the command loop. Mutations require `confirmed`.
@@ -138,6 +151,18 @@ Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
   With `spotlight:true`, returns display metadata, optional framing and bounded
   inline JPEG and PNG artwork. The helper uses authenticated requests without
   redirects for these images. Only composition geometry is cached on disk.
+- `viewingInsights`: accepts only `{}`. Verifies the configured account and
+  playback access, then reads up to 250 watched movies and episodes in
+  descending `DatePlayed` order (4 MiB limit). Returns `limited` and three
+  `periods` (7, 30 and 90 UTC days). `activity` runs oldest to newest;
+  `recent` uses relative day offsets. Excludes undated and future plays,
+  virtual and missing items. Duplicate IDs count once using the latest date.
+  Returned title IDs and names are private. Do not persist or log them.
+- `tonight`: requires exactly `{personalize: boolean}`. Checks the current
+  account and playback permission. Samples up to 48 unwatched movies and,
+  when requested, compares them with up to 16 recently played movies.
+  Returns ranked `items`, `hasHistory` and `historyFailed`. History failures
+  leave favorites and ratings available. Each movie list is limited to 4 MiB.
 - `play`: `itemId`, optional `title`, `fromStart`, `subtitleIndex`, `audioIndex`,
   `quality`, `startPaused`, `startVolume`; non-direct quality requires `confirmed`.
   `expectedSeriesId` rechecks that a target selected by episode navigation still
@@ -146,12 +171,25 @@ Methods: `status`, `login`, `logout`, `continue`, `home`, `library`, `details`,
   a playable episode. Online playback returns a temporary loopback URL scoped
   to this playback. Stop invalidates it. Offline playback uses a local file.
   Jellyfin artwork references are signed for one exact path and account.
+  Online `timeline` uses up to 128 primary-edition chapters (`ms`, `name`,
+  optional `image`) and one optional `trickplay` manifest matching the media
+  source. Sheet URLs use the signed artwork relay. Dimensions, grid, interval
+  and sheet count are bounded. The player requests images on demand.
   Treat both kinds of local reference as sensitive; never persist or log them.
 - `nextup`: read-only `itemId` for the current episode; returns the next accessible
   same-series episode or null. It never starts playback.
 - `episodeNeighbors`: read-only `playSessionId` for the active episode. Returns
   `previous` and `next` in Jellyfin’s series order, or null at either boundary.
 - `playback`: session-scoped player progress events and local recovery actions.
+  Samples accept optional numeric `playbackRate` (0.5–2 inclusive). Missing
+  values and older checkpoints default to 1.0. Jellyfin receives `PlaybackRate`
+  separately from `PositionTicks`; never scale a seek or checkpoint by speed.
+  The desktop bridge runs separately during opted-in solo playback.
+  `ui/DesktopPlayback.qml` sends only elapsed and total milliseconds, pause,
+  speed, effective volume and seekability to `scripts/mpris.py`. The helper
+  exposes `org.mpris.MediaPlayer2.Finarchy` with a random track path and
+  microsecond positions. Only Play, Pause, PlayPause, Stop and bounded seeks
+  are actionable. The player rejects replies from a replaced session.
   See `src/playback.rs` and `src/main.rs::playback_update` for the authoritative
   payload allowlist. Do not replay recovered progress without explicit approval.
 - `stop`: stops only the local session; preserves exact sampled progress and gates

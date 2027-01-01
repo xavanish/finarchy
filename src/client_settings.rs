@@ -17,17 +17,22 @@ pub fn defaults() -> Value {
         "artCache":true,"artMemory":128,"artDisk":500,"libraryWorkers":3,
         "artQuality":"Adaptive","lazyRows":true,"backgroundRefresh":true,"prioritizePlayback":true,"performanceStats":false,
         "showContinue":true,"showRecent":true,"continueFirst":false,
-        "showNextUp":true,"showRecommended":true,"showBecause":true,
+        "showNextUp":true,"showRecommended":true,"showBecause":true,"personalizeTonight":false,
         "showFavorites":true,"showUnwatched":true,"homeOrder":[],
         "showNewEpisodes":true,"showReleased":true,"showRediscover":true,"smartSpotlight":true,
+        "cinematicMotion":true,"ambientLight":false,"trailerAutoplay":false,"seekPreviews":true,
         "defaultVolume":80,"videoFit":"Fit","subtitleSize":24,
         "preferForced":false,"repairGreek":false,"autoSubtitles":false,"subtitleLanguages":"ell, eng","externalFirst":true,
         "subtitleColor":"White","subtitleBackground":"Dim","subtitleBold":true,
         "subtitlePosition":"Bottom","seekBack":15,"seekForward":15,
+        "desktopMedia":false,"keepAwake":false,"privateBar":false,
         "wheelVolume":true,"clickPause":true,"autoplayNext":true})
 }
 fn valid(key: &str, value: &Value) -> bool {
     match key {
+        "cinematicMotion" | "ambientLight" | "trailerAutoplay" | "seekPreviews" => {
+            value.is_boolean()
+        }
         "artCache" | "lazyRows" | "backgroundRefresh" | "prioritizePlayback"
         | "performanceStats" => value.is_boolean(),
         "artMemory" => value.as_u64().is_some_and(|n| n <= 256),
@@ -51,11 +56,11 @@ fn valid(key: &str, value: &Value) -> bool {
         "subtitleSize" => value.as_u64().is_some_and(|n| (12..=48).contains(&n)),
         "seekBack" | "seekForward" => value.as_u64().is_some_and(|n| (1..=120).contains(&n)),
         "showYears" | "showLibraries" | "showContinue" | "showRecent" | "continueFirst"
-        | "subtitleBold" | "wheelVolume" | "clickPause" | "autoplayNext" => value.is_boolean(),
+        | "desktopMedia" | "keepAwake" | "privateBar" | "subtitleBold" | "wheelVolume"
+        | "clickPause" | "autoplayNext" => value.is_boolean(),
         "showNewEpisodes" | "showReleased" | "showRediscover" | "smartSpotlight" | "showNextUp"
-        | "showRecommended" | "showBecause" | "showFavorites" | "showUnwatched" => {
-            value.is_boolean()
-        }
+        | "showRecommended" | "showBecause" | "showFavorites" | "showUnwatched"
+        | "personalizeTonight" => value.is_boolean(),
         "homeOrder" => value.as_array().is_some_and(|rows| {
             let keys = [
                 "libraries",
@@ -97,6 +102,10 @@ pub fn fields() -> Value {
         {"key":"prioritizePlayback","kind":"boolean","section":9,"label":"Pause background refresh during playback"},
         {"key":"performanceStats","kind":"boolean","section":9,"label":"Show performance diagnostics"},
         {"key":"posterSize","kind":"enum","section":4,"label":"Poster size","choices":["Small","Normal","Large"]},
+        {"key":"cinematicMotion","kind":"boolean","section":4,"label":"Cinematic page transitions"},
+        {"key":"trailerAutoplay","kind":"boolean","section":4,"label":"Autoplay muted local trailers","help":"On movie details after three seconds of inactivity. Uses Jellyfin local trailers only."},
+        {"key":"ambientLight","kind":"boolean","section":6,"label":"Ambient video lighting","help":"Adds a soft frame sampled from the video. Uses GPU resources. Disabled in picture-in-picture."},
+        {"key":"seekPreviews","kind":"boolean","section":6,"label":"Seek and chapter thumbnails","help":"Load existing Jellyfin trickplay and chapter images when browsing the timeline."},
         {"key":"showYears","kind":"boolean","section":4,"label":"Show release years / episode labels"},
         {"key":"showLibraries","kind":"boolean","section":5,"label":"Show My libraries"},
         {"key":"showContinue","kind":"boolean","section":5,"label":"Show Continue watching"},
@@ -108,6 +117,7 @@ pub fn fields() -> Value {
         {"key":"showRediscover","kind":"boolean","section":5,"label":"Show Rediscover · last watched at least 180 days ago"},
         {"key":"smartSpotlight","kind":"boolean","section":5,"label":"Include suggested titles in Spotlight"},
         {"key":"showRecommended","kind":"boolean","section":5,"label":"Show Recommended for you"},
+        {"key":"personalizeTonight","kind":"boolean","section":5,"label":"Use recent watches in Pick for tonight","help":"Compare genres and cast with recent movies on this device when the picker opens. No separate history is saved."},
         {"key":"showBecause","kind":"boolean","section":5,"label":"Show Because you watched…"},
         {"key":"showFavorites","kind":"boolean","section":5,"label":"Show Your favorites"},
         {"key":"showUnwatched","kind":"boolean","section":5,"label":"Show Unwatched movies"},
@@ -127,6 +137,9 @@ pub fn fields() -> Value {
         {"key":"seekBack","kind":"integer","section":8,"label":"Left-arrow seek back (seconds)","minimum":1,"maximum":120},
         {"key":"seekForward","kind":"integer","section":8,"label":"Right-arrow seek forward (seconds)","minimum":1,"maximum":120},
         {"key":"wheelVolume","kind":"boolean","section":8,"label":"Scroll over video to adjust volume"},
+        {"key":"desktopMedia","kind":"boolean","section":8,"label":"Desktop media controls (MPRIS)","help":"Allow desktop apps to control solo playback and see timing. Titles and artwork stay private. Requires python-gobject."},
+        {"key":"keepAwake","kind":"boolean","section":8,"label":"Keep screen awake during playback","help":"Request Wayland idle inhibition while video is playing. Pausing releases it."},
+        {"key":"privateBar","kind":"boolean","section":8,"label":"Hide titles and account details in the bar","help":"Use a generic Finarchy label in the bar tooltip and menu."},
         {"key":"clickPause","kind":"boolean","section":8,"label":"Click video to play / pause"}
     ])
 }
@@ -337,7 +350,7 @@ mod tests {
         assert!(merge(&saved, &args).is_err());
         assert_ne!(scope("server-a", "user"), scope("server-b", "user"));
         assert_ne!(scope("server-a", "user"), scope("server-a", "other"));
-        assert_eq!(fields().as_array().unwrap().len(), 41);
+        assert_eq!(fields().as_array().unwrap().len(), 49);
         assert_eq!(defaults()["autoplayNext"], true);
     }
     #[test]

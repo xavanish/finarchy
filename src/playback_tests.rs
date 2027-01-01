@@ -22,6 +22,13 @@ fn record() -> Record {
     }
 }
 #[test]
+fn legacy_checkpoint_rate_defaults_to_normal() {
+    let mut value = serde_json::to_value(record()).unwrap();
+    value["sample"].as_object_mut().unwrap().remove("rate");
+    let r: Record = serde_json::from_value(value).unwrap();
+    assert_eq!(body(&r)["PlaybackRate"], 1.0);
+}
+#[test]
 fn ticks_preserve_milliseconds_and_completion_survives_qt_reset() {
     let mut r = record();
     assert_eq!(body(&r)["PositionTicks"], 123_450_000);

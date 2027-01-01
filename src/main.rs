@@ -41,7 +41,10 @@ mod streaming;
 mod subtitle_choice;
 mod syncplay;
 mod tasks;
+mod timeline;
+mod tonight;
 mod users;
+mod viewing;
 use details::{details, fetch_item, subtitle, user_data};
 
 use std::io::{self, BufRead, Write};
@@ -1228,6 +1231,7 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
     )?;
     // A transcode is negotiated only by an explicit quality choice.
     let url = relay::activate(route);
+    let timeline = timeline::build(state, &item, source, &item_id, runtime / 10000);
     state.playing = Some(Playing {
         offline: false,
         item_id: item_id.clone(),
@@ -1243,6 +1247,7 @@ fn play(state: &mut State, params: &Value) -> Result<Value, String> {
     });
     Ok(json!({
         "playing": true, "itemId": item_id, "title": title,
+        "timeline":timeline,
         "url": url, "positionMs": position / 10_000, "playSessionId": play_session_id, "reportProgress": state.reporter.enabled(),
         "subtitles": subtitles,
         "type":item["Type"],"seriesId":item["SeriesId"],
@@ -1444,6 +1449,8 @@ fn main() {
             "home",
             "homePage",
             "recommendations",
+            "tonight",
+            "viewingInsights",
             "continue",
             "library",
             "details",
@@ -1486,6 +1493,8 @@ fn main() {
                     "home" => home(&view, &params),
                     "homePage" => home_page(&view, &params),
                     "recommendations" => recommendations::home(&view),
+                    "tonight" => tonight::picks(&view, &params),
+                    "viewingInsights" => viewing::insights(&view, &params),
                     "search" => discovery::search(&view, &params),
                     "seerrMatch" => discovery::seerr_match(&view, &params),
                     "inbox" => discovery::inbox(&view, &params),

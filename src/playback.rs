@@ -20,6 +20,8 @@ pub struct Sample {
     pub paused: bool,
     pub muted: bool,
     pub volume: u8,
+    #[serde(default)]
+    pub rate: Option<f64>,
     pub can_seek: bool,
     pub subtitle: i32,
     #[serde(default)]
@@ -45,6 +47,15 @@ impl Sample {
             .transpose()?;
         Ok(Self {
             audio,
+            rate: v
+                .get("playbackRate")
+                .map(|value| {
+                    value
+                        .as_f64()
+                        .filter(|n| (0.5..=2.0).contains(n))
+                        .ok_or("Invalid playback rate.")
+                })
+                .transpose()?,
             position_ms: number("positionMs")?,
             duration_ms: number("durationMs")?,
             paused: v["paused"].as_bool().ok_or("Invalid paused state.")?,
@@ -536,6 +547,7 @@ fn body(record: &Record) -> Value {
         "PositionTicks":ticks,"CanSeek":record.sample.can_seek,"IsPaused":record.sample.paused,
         "IsMuted":record.sample.muted,"VolumeLevel":record.sample.volume,"SubtitleStreamIndex":record.sample.subtitle,
         "PlayMethod":if record.transcoded{"Transcode"}else{"DirectPlay"},"RepeatMode":"RepeatNone","Failed":record.failed});
+    result["PlaybackRate"] = json!(record.sample.rate.unwrap_or(1.0));
     if let Some(audio) = record.sample.audio {
         result["AudioStreamIndex"] = json!(audio);
     }

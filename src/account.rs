@@ -55,6 +55,9 @@ pub(crate) fn current_user(state: &State) -> Result<Value, String> {
             ureq::Error::Status(403, _) => "This account cannot access its profile.".into(),
             other => http_error(other),
         })?;
+    if response.status() != 200 {
+        return Err("Jellyfin rejected or redirected the account request.".into());
+    }
     let mut body = String::new();
     response
         .into_reader()
@@ -75,9 +78,25 @@ pub(crate) fn current_user(state: &State) -> Result<Value, String> {
     Ok(user)
 }
 
+pub(crate) fn matches_account(state: &State, user: &Value) -> bool {
+    user["Id"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty() && crate::servers::same(id, &state.config.user_id))
+        && (state.config.server_id.is_empty()
+            || user.get("ServerId").is_none_or(|v| {
+                v.as_str()
+                    .is_some_and(|id| crate::servers::same(id, &state.config.server_id))
+            }))
+        && user["Policy"].get("IsDisabled").is_none_or(|v| v == false)
+}
+
+pub(crate) fn active_administrator(state: &State, user: &Value) -> bool {
+    matches_account(state, user) && user["Policy"]["IsAdministrator"] == true
+}
+
 pub fn account(state: &State) -> Result<Value, String> {
     let user = current_user(state)?;
-    let administrator = user["Policy"]["IsAdministrator"] == true;
+    let administrator = active_administrator(state, &user);
     let name = string_of(&user, "Name");
     let name = if name.is_empty() {
         &state.config.user_name

@@ -16,7 +16,7 @@ const LENGTH: &str = "Download size does not match the expected size.";
 const CHUNK: usize = 256 * 1024;
 static WRITER: Mutex<()> = Mutex::new(());
 
-fn available(file: &File) -> Result<u64, String> {
+pub(crate) fn available(file: &File) -> Result<u64, String> {
     let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: the open destination descriptor remains borrowed throughout.
     // fstatvfs initializes the output structure only on success.

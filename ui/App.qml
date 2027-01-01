@@ -15,10 +15,44 @@ Item {
   property var service: null
   property bool opened: false
   readonly property bool playbackFullscreen: window.fullscreen
+  readonly property bool pictureInPicture: pip.engaged
+  readonly property bool pinned: pip.active
+  readonly property bool immersive: playbackFullscreen || pictureInPicture
+  readonly property bool soloPlayer: opened && !!service?.playing && !service.playing.together &&
+    !!body.item && ["finarchyPlayer","finarchyAdvancedPlayer"].includes(body.item.objectName)
+  readonly property bool canPin: soloPlayer && pip.supported && !service.nextUpOpen &&
+    !service.transitioningNext && !service.playbackSyncError && !service.playbackRecoveryCount &&
+    !pendingAccountNavigation && !service.actionMode && !service.backendActionPending
+  onCanPinChanged: if (!canPin && pip.engaged) pip.leave()
+
+  function togglePip() {
+    if (pip.engaged) pip.leave()
+    else if (canPin) {
+      if (body.item.settingsPopup?.visible || body.item.playbackPopup?.visible || body.item.chaptersOpen || shortcutHelp.visible ||
+          accountMenu.visible || serverMenu.visible || notifications.visible || requests.visible ||
+          downloadsDialog.visible || togetherDialog.visible) return
+      window.fullscreen = false
+      pip.enter()
+    }
+    if (soloPlayer) body.item.forceActiveFocus()
+  }
+  function desktopControl(action) {
+    if (!soloPlayer || service.backendActionPending || pendingAccountNavigation) return
+    if (action==="pip") togglePip()
+    else if (action==="pause") body.item.togglePause()
+    else if (action==="mute") body.item.toggleMute()
+    else if (action==="back" || action==="forward") {
+      const t=desktop.timing
+      if (!desktop.solo || !t.canSeek) return
+      const seconds=action==="back" ? -(service.clientSettings?.seekBack || 15) : (service.clientSettings?.seekForward || 15)
+      desktop.seek(Math.round(Math.max(0,Math.min(t.durationMs-1,t.positionMs+seconds*1000))))
+    }
+  }
   readonly property bool fullscreenHudShown: !playbackFullscreen || !body.item || !service.playing || body.item.controlsShown
 
   function togglePlaybackFullscreen() {
     if (!opened || !service || !service.playing) return
+    if (pictureInPicture) { togglePip(); return }
     window.fullscreen = !window.fullscreen
     if (body.item) body.item.forceActiveFocus()
   }
@@ -83,6 +117,7 @@ Item {
     if (!service || service.backendActionPending || service.serverBusy
         || adminSaving || service.profileSaving || service.actionLoading
         || (!configured && service.loading)) return
+    if (pip.engaged) pip.leave()
     var proceed = function() {
       if (action === "reload") {
         root.service.refreshBranding()
@@ -206,6 +241,7 @@ Item {
   }
 
   function finishClose(backendEnded) {
+    if (pip.engaged) pip.leave()
     if (backendEnded) requests.disconnectSession()
     downloadsDialog.close()
     togetherDialog.close()
@@ -240,22 +276,23 @@ Item {
 
   FloatingWindow {
     id: window
-    title: root.serverName
+    title: pip.engaged ? pip.caption : root.serverName
     color: Commons.Color.background
     implicitWidth: Style.space(1100)
     implicitHeight: Style.space(760)
-    minimumSize: Qt.size(Style.space(420), Style.space(320))
+    minimumSize: pip.engaged ? Qt.size(320,180) : Qt.size(Style.space(420), Style.space(320))
     visible: root.opened
 
     Connections {
       target: root.service
       function onPlayingChanged() {
+        if (pip.engaged) pip.leave()
         if (!root.service || (!root.service.playing && !root.service.nextUpOpen && !root.service.transitioningNext)) window.fullscreen = false
       }
       function onNextUpOpenChanged(){if(!root.service.playing&&!root.service.nextUpOpen&&!root.service.transitioningNext)window.fullscreen=false}
       function onTransitioningNextChanged(){if(!root.service.playing&&!root.service.nextUpOpen&&!root.service.transitioningNext)window.fullscreen=false}
-      function onServerChanged() {mediaSearch.clear();notifications.close()}
-      function onUserIdChanged() {mediaSearch.clear();notifications.close()}
+      function onServerChanged() {if (pip.engaged) pip.leave();mediaSearch.clear();notifications.close()}
+      function onUserIdChanged() {if (pip.engaged) pip.leave();mediaSearch.clear();notifications.close()}
     }
 
     onVisibleChanged: {
@@ -277,6 +314,7 @@ Item {
         }
       }
       Keys.onEscapePressed: {
+        if (root.pictureInPicture) { root.togglePip(); return }
         if (root.loginFailed) { root.dismissLoginError(); return }
         if (root.service && root.service.actionMode) { if (!root.service.actionLoading) itemActions.cancel(); return }
         if (root.service && root.service.profileOpen) { if (body.item) body.item.requestBack(); return }
@@ -304,7 +342,7 @@ Item {
         id: header
         anchors { left: parent.left; right: parent.right; top: parent.top }
         objectName: "finarchyHeader"
-        visible: !root.playbackFullscreen || !root.service || (!root.service.playing && !root.service.nextUpOpen && !root.service.transitioningNext)
+        visible: !root.immersive || !root.service || (!root.service.playing && !root.service.nextUpOpen && !root.service.transitioningNext)
         readonly property bool compactSearch: width < Style.space(1000)
         readonly property bool splitActions: root.configured && width < Style.space(560)
         readonly property bool showBrand: width >= Style.space(560) && bellButton.x >= Style.space(276)
@@ -570,10 +608,10 @@ Item {
         anchors {
           left: settingsSidebar.right; right: parent.right
           top: header.bottom; bottom: parent.bottom
-          leftMargin: root.playbackFullscreen ? 0 : Style.space(root.settingsOpen && !root.compactSettings ? 32 : 16)
-          rightMargin: root.playbackFullscreen ? 0 : Style.space(root.settingsOpen && !root.compactSettings ? 32 : 16)
-          topMargin: root.playbackFullscreen ? 0 : Style.space(root.settingsOpen ? 28 : 16)
-          bottomMargin: root.playbackFullscreen ? 0 : Style.space(16)
+          leftMargin: root.immersive ? 0 : Style.space(root.settingsOpen && !root.compactSettings ? 32 : 16)
+          rightMargin: root.immersive ? 0 : Style.space(root.settingsOpen && !root.compactSettings ? 32 : 16)
+          topMargin: root.immersive ? 0 : Style.space(root.settingsOpen ? 28 : 16)
+          bottomMargin: root.immersive ? 0 : Style.space(16)
             + (playbackSync.visible && !playbackSync.attentionRequired ? playbackSync.height + Style.space(16) : 0)
             + (resumeInterrupted.visible ? resumeInterrupted.height + Style.space(8) : 0)
         }
@@ -583,7 +621,36 @@ Item {
           : root.service.advancedOpening || root.service.playing?.advanced ? advancedPlayback
           : root.service.playing ? playback
           : (root.service.nextUpOpen || root.service.transitioningNext) ? nextUpScreen : root.service.detail ? detailScreen : root.service.searchOpen ? searchScreen : root.service.libraryPath.length ? libraryScreen : homeScreen
-        onLoaded: if (root.service && root.service.profileOpen && item) item.selectedTab = root.initialProfileTab
+        onLoaded: {
+          if (root.service && root.service.profileOpen && item) item.selectedTab = root.initialProfileTab
+          entrance.stop()
+          opacity=1
+          if (root.opened && root.configured && !root.settingsOpen && !root.immersive &&
+              root.service.clientSettings?.cinematicMotion!==false && Style.duration(180)>0)
+            entrance.restart()
+        }
+        NumberAnimation {
+          id:entrance;target:body;property:"opacity"
+          from:0.35;to:1;duration:Style.duration(180);easing.type:Easing.OutCubic
+        }
+      }
+
+      Shortcut {
+        sequence: "Ctrl+P"
+        autoRepeat: false
+        enabled: root.canPin || root.pictureInPicture
+        onActivated: root.togglePip()
+      }
+      Loader {
+        id: mini
+        anchors { left:body.left; right:body.right; bottom:body.bottom }
+        z: 7
+        active: root.pictureInPicture && root.soloPlayer
+        sourceComponent: PipControls {
+          player: body.item
+          onRestore: root.togglePip()
+          onStop: root.service.stop()
+        }
       }
 
       Row {
@@ -617,7 +684,7 @@ Item {
         opacity:root.fullscreenHudShown?1:0
         enabled:root.fullscreenHudShown
         Behavior on opacity{NumberAnimation{duration:Style.duration(120);easing.type:Easing.OutCubic}}
-        visible:root.service.configured && (!!root.service.playbackSyncError || root.service.playbackRecoveryCount>0 || (!root.playbackFullscreen && root.service.playbackSyncPending)) && (root.fullscreenHudShown || opacity>0)
+        visible:root.service.configured && (!!root.service.playbackSyncError || root.service.playbackRecoveryCount>0 || (!root.immersive && root.service.playbackSyncPending)) && (root.fullscreenHudShown || opacity>0)
         width: Math.max(1, Math.min(parent.width - Style.space(32), attentionRequired ? Style.space(600) : parent.width))
         height: Math.min(implicitHeight, Math.max(1, parent.height - Style.space(32)))
         x: (parent.width - width) / 2
@@ -771,9 +838,16 @@ Item {
           Column {
             anchors.centerIn: parent
             spacing: Style.space(8)
+            DetailText {
+              anchors.horizontalCenter:parent.horizontalCenter
+              text:root.serverName
+              font.pixelSize:Style.space(30); font.bold:true
+              width:Math.min(implicitWidth,body.width-Style.space(30))
+              maximumLineCount:1;elide:Text.ElideRight
+            }
             Text {
               anchors.horizontalCenter: parent.horizontalCenter
-              text: "Starting the backend…"
+              text: qsTr("Starting Finarchy…")
               color: Commons.Color.foreground
               font.family: Style.fontFamily
               font.pixelSize: Style.space(13)
@@ -967,7 +1041,11 @@ Item {
 
       Component {
         id: detailScreen
-        Details { service: root.service }
+        Details {
+          service:root.service
+          covered:accountMenu.visible || serverMenu.visible || notifications.visible || requests.visible ||
+            downloadsDialog.visible || togetherDialog.visible || shortcutHelp.visible || !!root.pendingAccountNavigation
+        }
       }
 
       Component {id:nextUpScreen;Rectangle{color:"black"}}
@@ -975,6 +1053,9 @@ Item {
         id: advancedPlayback
         AdvancedPlayer {
           service: root.service
+          compact: root.pictureInPicture
+          canPin: root.canPin
+          onPipRequested: root.togglePip()
           fullscreen: root.playbackFullscreen
           onFullscreenRequested: root.togglePlaybackFullscreen()
         }
@@ -983,6 +1064,9 @@ Item {
         id: playback
         Player {
           service: root.service
+          compact: root.pictureInPicture
+          canPin: root.canPin
+          onPipRequested: root.togglePip()
           fullscreen: root.playbackFullscreen
           nextUpInset: root.service.nextUpOpen ? nextUpCard.height+Style.space(16) : 0
           onFullscreenRequested: root.togglePlaybackFullscreen()
@@ -990,5 +1074,22 @@ Item {
       }
 
     }
+  }
+  readonly property alias desktopPlayback:desktop
+  DesktopPlayback {
+    id:desktop
+    service:root.service
+    surface:window
+    blocked:!!root.pendingAccountNavigation
+    player:root.opened && !!root.service?.playing && ["finarchyPlayer","finarchyAdvancedPlayer"].includes(body.item?.objectName) ? body.item : null
+  }
+  PipWindow {
+    id: pip
+    onFailed: if (root.service) root.service.notice = qsTr("Could not pin this window. Playback continues here.")
+  }
+  Connections {
+    target: root.service
+    ignoreUnknownSignals: true
+    function onDesktopControl(action) { root.desktopControl(action) }
   }
 }

@@ -15,7 +15,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, SystemTime},
+    time::{Duration, Instant},
 };
 
 const LIMIT: u64 = 512 * 1024;
@@ -96,13 +96,16 @@ impl CopyInfo {
     fn entry(&self, path: &Path) -> Value {
         json!({"id":self.id,"title":self.title,"type":self.kind,"bytes":self.bytes,
                "durationMs":self.duration_ms,"positionMs":self.position_ms,"completed":self.completed,
-               "pending":self.pending,"conflict":self.conflict,"intact":self.intact(path)})
+               "pending":self.pending,"conflict":self.conflict,"intact":self.intact(path),
+               "subtitleCount":self.subtitles.len(),
+               "externalSubtitle":self.subtitles.iter().any(|t| t["external"] == true)})
     }
 }
 
 struct Job {
     cancel: Arc<AtomicBool>,
     summary: Value,
+    started: Instant,
 }
 
 #[derive(Default)]
@@ -113,7 +116,6 @@ pub struct Library {
 impl Library {
     fn list(&self, base: &Path) -> Result<Value, String> {
         let mut rows = Vec::new();
-        let jobs = self.jobs.lock().unwrap();
         if base.exists() {
             if !fs::symlink_metadata(base).is_ok_and(|m| m.is_dir()) {
                 return Err(BAD.into());
@@ -140,29 +142,79 @@ impl Library {
                 }
                 let path = entry.path();
                 if let Ok(info) = CopyInfo::read(&path) {
-                    let mut row = info.entry(&path);
-                    row["syncing"] = json!(jobs.contains_key(&path));
-                    rows.push(row);
+                    rows.push(info.entry(&path));
                 }
             }
         }
         rows.sort_by_cached_key(|r| string_of(r, "title").to_lowercase());
+        // Avoid holding the worker lock during filesystem reads and sorting.
+        let mut result = self.transfer_status(base, &mut rows)?;
+        result["items"] = Value::Array(rows);
+        Ok(result)
+    }
+
+    fn transfer_status(&self, base: &Path, rows: &mut [Value]) -> Result<Value, String> {
+        let jobs = self.jobs.lock().unwrap();
+        for row in rows {
+            row["syncing"] =
+                json!(!jobs.is_empty() && jobs.contains_key(&folder(base, &string_of(row, "id"))?));
+        }
         let transfers: Vec<_> = jobs
             .iter()
             .filter(|(p, j)| p.parent() == Some(base) && j.summary.is_object())
-            .map(|(_, j)| j.summary.clone())
+            .map(|(_, j)| {
+                let mut row = j.summary.clone();
+                let elapsed = j.started.elapsed().as_secs_f64();
+                if elapsed >= 1.0 {
+                    let bytes = row["bytes"].as_u64().unwrap_or_default();
+                    row["bytesPerSecond"] = json!((bytes as f64 / elapsed) as u64);
+                }
+                row["cancelling"] = json!(j.cancel.load(Ordering::Acquire));
+                row
+            })
             .collect();
-        Ok(json!({"items":rows,"transfers":transfers}))
+        drop(jobs);
+        // Inspect the closest existing parent before the first download.
+        // Listing must not create a directory or expose a filesystem path.
+        let free = base
+            .ancestors()
+            .find(|path| path.exists())
+            .and_then(|path| fs::File::open(path).ok())
+            .and_then(|file| crate::download::available(&file).ok());
+        Ok(json!({"transfers":transfers,"freeBytes":free}))
     }
 
     pub fn request(&self, state: &mut State, p: &Value) -> Result<Value, String> {
         let base = directory(state)?;
         let action = string_of(p, "action");
+        if action == "download"
+            && (p
+                .get("expectedServer")
+                .is_some_and(|s| s != &state.config.server)
+                || p.get("expectedUser")
+                    .is_some_and(|u| u != &state.config.user_id))
+        {
+            return Err("The download account changed. Select the title again.".into());
+        }
         if action == "list" {
             return self.list(&base);
         }
+        if action == "transfers" {
+            return self.transfer_status(&base, &mut []);
+        }
         let id = string_of(p, "itemId");
         let path = folder(&base, &id)?;
+        let season = if action == "download" && p.get("expectedSeason").is_some() {
+            Some(
+                p["expectedSeason"]
+                    .as_str()
+                    .filter(|v| media::valid_id(v) && v.chars().any(|c| c.is_ascii_hexdigit()))
+                    .ok_or("Invalid season.")?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
         let mut jobs = self.jobs.lock().unwrap();
         if let Some(job) = jobs.get(&path) {
             if action == "cancel" && job.summary.is_object() {
@@ -214,6 +266,7 @@ impl Library {
             Job {
                 cancel: cancel.clone(),
                 summary,
+                started: Instant::now(),
             },
         );
         let active = self.jobs.clone();
@@ -222,12 +275,20 @@ impl Library {
         view.active_downloads.fetch_add(1, Ordering::AcqRel);
         std::thread::spawn(move || {
             let result = if downloading {
-                download(&view, &path, &id, selected, &cancel, |bytes, total| {
-                    if let Some(job) = active.lock().unwrap().get_mut(&path) {
-                        job.summary["bytes"] = json!(bytes);
-                        job.summary["total"] = json!(total);
-                    }
-                })
+                download(
+                    &view,
+                    &path,
+                    &id,
+                    selected,
+                    season.as_deref(),
+                    &cancel,
+                    |bytes, total| {
+                        if let Some(job) = active.lock().unwrap().get_mut(&path) {
+                            job.summary["bytes"] = json!(bytes);
+                            job.summary["total"] = json!(total);
+                        }
+                    },
+                )
             } else {
                 sync(&view, &path, &action)
             };
@@ -261,11 +322,7 @@ fn request(state: &State, method: &str, route: &str) -> ureq::Request {
 
 fn check_user(state: &State, download: bool) -> Result<(), String> {
     let me = account::current_user(state).map_err(|_| NETWORK)?;
-    if !servers::same(&string_of(&me, "Id"), &state.config.user_id)
-        || (!state.config.server_id.is_empty()
-            && me["ServerId"]
-                .as_str()
-                .is_some_and(|server| !servers::same(server, &state.config.server_id)))
+    if !account::matches_account(state, &me)
         || me["Policy"]["EnableMediaPlayback"] != true
         || (download && me["Policy"]["EnableContentDownloading"] != true)
     {
@@ -287,11 +344,23 @@ fn progress(user: &Value) -> Result<Value, String> {
     )
 }
 
+pub(crate) fn season_episode(item: &Value, season: &str) -> bool {
+    item["Type"] == "Episode"
+        && item["IsFolder"] != true
+        && item["IsMissing"] != true
+        && item["IsVirtualItem"] != true
+        && item["LocationType"] != "Virtual"
+        && item["SeasonId"]
+            .as_str()
+            .is_some_and(|id| media::valid_id(id) && servers::same(id, season))
+}
+
 fn download(
     state: &State,
     path: &Path,
     id: &str,
     selected: Option<i64>,
+    season: Option<&str>,
     cancel: &AtomicBool,
     update: impl Fn(u64, u64),
 ) -> Result<&'static str, String> {
@@ -303,6 +372,9 @@ fn download(
         ),
         state,
     )?;
+    if season.is_some_and(|id| !season_episode(&item, id)) {
+        return Err("Episode unavailable or moved to another season.".into());
+    }
     if !servers::same(&string_of(&item, "Id"), id)
         || item["CanDownload"] != true
         || item["MediaType"] != "Video"
@@ -375,26 +447,34 @@ fn download(
             || cancel.load(Ordering::Acquire),
             |n| update(n, expected),
         )?;
-        if preferred >= 0
-            && media::valid_id(&source_id)
-            && tracks
-                .iter()
-                .any(|t| t["index"] == preferred && t["external"] == true && t["text"] == true)
-        {
+        if let Some(track) = tracks.iter().find(|t| {
+            preferred >= 0
+                && media::valid_id(&source_id)
+                && t["index"] == preferred
+                && t["external"] == true
+                && t["text"] == true
+        }) {
             let route = format!("/Videos/{id}/{source_id}/Subtitles/{preferred}/0/Stream.vtt");
             if let Some(response) = request(state, "GET", &route)
                 .call()
                 .ok()
                 .filter(|r| r.status() == 200)
             {
-                let mut text = String::new();
-                if response
+                let mut raw = Vec::new();
+                let read = response
                     .into_reader()
                     .take(CAPTIONS + 1)
-                    .read_to_string(&mut text)
-                    .is_ok()
-                    && text.len() as u64 <= CAPTIONS
-                    && !media::parse_vtt(&text).is_empty()
+                    .read_to_end(&mut raw);
+                let text = if read.is_ok() && raw.len() as u64 <= CAPTIONS {
+                    let repair = crate::client_settings::load(state).unwrap_or_default()
+                        ["repairGreek"]
+                        == true;
+                    media::decode_caption(&raw, track, repair).ok()
+                } else {
+                    None
+                };
+                if let Some(text) =
+                    text.filter(|s| s.len() as u64 <= CAPTIONS && !media::parse_vtt(s).is_empty())
                 {
                     crate::download::guarded(&guard, LIMIT + CAPTIONS * 2, || {
                         local_store::write(
@@ -526,7 +606,9 @@ pub fn checkpoint(
     info.position_ms = position;
     info.completed = ended;
     info.pending = true;
-    info.changed_at = chrono::DateTime::<chrono::Utc>::from(SystemTime::now()).to_rfc3339();
+    info.changed_at = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|_| IO)?;
     info.save(&path)
 }
 

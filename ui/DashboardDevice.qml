@@ -17,6 +17,27 @@ Item {
   onCandidatesChanged: candidateIndex = 0
   implicitHeight: parts.height
 
+  function playbackDetails() {
+    if (!watching) return ""
+    if (session.method==="DirectPlay") return qsTr("Direct Play")
+    if (session.method==="DirectStream") return qsTr("Direct Stream")
+    if (session.method!=="Transcode") return qsTr("Playback method unavailable")
+    const info=session.transcode
+    const output=[qsTr("Transcoding")]
+    if (!info) return output[0]
+    if (info.width && info.height) output.push(info.width+"×"+info.height)
+    if (info.bitrate) output.push(qsTr("%1 Mb/s").arg((info.bitrate/1000000).toFixed(2)))
+    const tracks=[]
+    if (typeof info.videoDirect==="boolean") tracks.push(info.videoDirect ? qsTr("Video copied") : qsTr("Video converted"))
+    if (typeof info.audioDirect==="boolean") tracks.push(info.audioDirect ? qsTr("Audio copied") : qsTr("Audio converted"))
+    const labels={container:qsTr("container format"),video:qsTr("video compatibility"),
+      audio:qsTr("audio compatibility"),subtitles:qsTr("subtitle compatibility"),
+      bitrate:qsTr("bitrate limit"),directPlay:qsTr("Direct Play failed")}
+    const reasons=(info.reasons || []).map(key=>labels[key]).filter(Boolean)
+    return [output.join(" · "),tracks.join(" · "),reasons.length ? qsTr("Reasons: %1").arg(reasons.join(", ")) : ""]
+      .filter(Boolean).join("\n")
+  }
+
   function time(ms) {
     var seconds = Math.floor(ms / 1000), hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60
     return (hours ? hours + ":" + String(minutes).padStart(2,"0") : String(minutes)) + ":" + String(seconds % 60).padStart(2,"0")
@@ -137,6 +158,16 @@ Item {
       text: String(root.session.user || qsTr("Unknown user"))
       font.weight: Font.DemiBold
       wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+    }
+    DetailText {
+      objectName: "dashboardDeviceMethod"
+      width: parent.width
+      visible: root.watching
+      leftPadding: Style.space(14); rightPadding: leftPadding; bottomPadding: leftPadding
+      text: root.playbackDetails()
+      font.pixelSize: Style.space(13)
+      color: Commons.Color.settings.subtle
+      wrapMode: Text.Wrap
     }
   }
   Rectangle { anchors.fill: parent; radius: Style.space(10); color: "transparent"; border.color: Commons.Color.settings.border }

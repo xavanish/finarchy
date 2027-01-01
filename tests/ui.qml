@@ -649,6 +649,8 @@ ShellRoot {
       if (key==="audio" && sessionId===playing.playSessionId) audioChoices.push(value)
     }
     property var playing: null
+    property var desktopStatus:null
+    signal desktopControl(string action)
     property bool nextUpOpen:false
     property bool transitioningNext:false
     property string playbackQuality:"direct"
@@ -1264,6 +1266,22 @@ ShellRoot {
       var player = harness.currentPage()
       harness.verify(player.objectName === "finarchyPlayer", "player uses same window")
       harness.verify(harness.find(barFixture,x=>x.objectName==="finarchyPlaybackIndicator").visible,"Finarchy logo retains the active-playback dot")
+      var beforeMute=player.userMuted
+      barFixture.trayMenuItems.children[4].clicked()
+      harness.verify(player.userMuted!==beforeMute && barFixture.solo,"bar mute routes to the current solo player")
+      barFixture.trayMenuItems.children[4].clicked()
+      harness.verify(player.userMuted===beforeMute,"bar unmute restores previous sound state")
+      var trayButton=harness.find(barFixture,x=>x.objectName==="finarchyBarButton")
+      var oldSettings=fake.clientSettings
+      app.desktopPlayback.publish()
+      harness.verify(barFixture.status && barFixture.progress.includes("/") && trayButton.tooltipText.includes("Example movie"),"bar shows elapsed time and title")
+      fake.clientSettings=Object.assign({},oldSettings,{privateBar:true})
+      harness.verify(!trayButton.tooltipText.includes("Example movie"),"private bar hides titles")
+      fake.clientSettings=oldSettings
+      trayButton.pressed(Qt.MiddleButton)
+      harness.verify(player.paused,"middle click pauses current solo session")
+      trayButton.pressed(Qt.MiddleButton)
+      harness.verify(!player.paused,"middle click resumes current solo session")
       harness.verify(player.selectedSubtitle === 2, "detail subtitle choice applied")
       var audioMedia=player.data.find(x=>x.objectName==="finarchyMediaPlayer"),audioSource=String(audioMedia.source),audioSession=fake.playing
       audioMedia.pause()
@@ -2355,7 +2373,7 @@ ShellRoot {
           "login password stays masked with separated dots while typing")
         var server=harness.find(viewport,x=>x.objectName==="finarchyLoginServer")
         var signIn=harness.find(viewport,x=>x.objectName==="finarchyLoginSignIn")
-        server.text="http://192.168.1.193:8096"
+        server.text="http://192.168.99.42:8096"
         harness.verify(signIn.enabled,"sign-in stays available for a typed private HTTP address")
         signIn.clicked()
         var prompt=harness.findObject(app.data[0].contentItem,x=>x.objectName==="finarchyLoginHttpPrompt")
@@ -2373,10 +2391,10 @@ ShellRoot {
         harness.verify(prompt.visible,"signing in again reopens the HTTP warning")
         harness.find(prompt.footer,x=>x.objectName==="finarchyHttpAccept").clicked()
         var add=fake.connectionRequests.slice(-1)[0]
-        harness.verify(add.action==="add"&&add.params.url==="http://192.168.1.193:8096"&&add.params.allowHttp===true,"accepting saves the private address with explicit HTTP permission")
-        harness.verify(fake.loginRequests.length===loginsBefore+1&&fake.loginRequests.slice(-1)[0].server==="http://192.168.1.193:8096","accepting continues to sign-in in one step")
+        harness.verify(add.action==="add"&&add.params.url==="http://192.168.99.42:8096"&&add.params.allowHttp===true,"accepting saves the private address with explicit HTTP permission")
+        harness.verify(fake.loginRequests.length===loginsBefore+1&&fake.loginRequests.slice(-1)[0].server==="http://192.168.99.42:8096","accepting continues to sign-in in one step")
         var original=fake.connectionEntries
-        fake.connectionEntries=[{id:"lan",name:"LAN",url:"http://192.168.1.193:8096",allowHttp:true,active:false}]
+        fake.connectionEntries=[{id:"lan",name:"LAN",url:"http://192.168.99.42:8096",allowHttp:true,active:false}]
         signIn.clicked()
         harness.verify(!prompt.visible&&fake.loginRequests.length===loginsBefore+2,"a saved permitted address signs in without the warning")
         fake.connectionEntries=original
@@ -2392,7 +2410,7 @@ ShellRoot {
         harness.verify(barFixture.trayMenu.open&&fakeBar.shell.toggles===1,"right-click opens the tray menu without toggling the app window")
       }else if(step===109){
         var menu=barFixture.trayMenu,items=barFixture.trayMenuItems
-        harness.verify(items.children.length===3&&items.children[0].text==="Reload"&&items.children[1].text==="Restart Finarchy"&&items.children[2].text==="Quit Finarchy","tray dropdown lists Reload, Restart and Quit")
+        harness.verify(Array.from(items.children).filter(x=>x.visible).length===3&&items.children[0].text==="Reload"&&items.children[1].text==="Restart Finarchy"&&items.children[2].text==="Quit Finarchy","idle tray lists Reload, Restart and Quit without playback actions")
         if(harness.diagnosticEventDelay>0){
           var before=harness.suppressedReentries
           profileChecks.triggered()

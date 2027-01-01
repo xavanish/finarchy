@@ -145,6 +145,12 @@ class ProtocolTest(unittest.TestCase):
                 if hasattr(fixture,"related") and self.path.startswith(("/Items/abc/Similar?", "/Users/abcdef/Items?PersonIds=")):
                     self.json_response({"Items":fixture.related})
                     return
+                if self.path.startswith(("/Videos/abc/Trickplay/", "/Items/abc/Images/Chapter/")):
+                    self.send_response(200)
+                    self.send_header("Content-Type","image/png")
+                    self.end_headers()
+                    self.wfile.write(fixture.logo_bytes)
+                    return
                 if self.path.startswith(("/Videos/def/stream?", "/Videos/abc/master.m3u8?", "/Videos/abc/main.m3u8", "/Videos/abc/hls1/main/", "/Videos/abc/stream?", "/Items/abc/Images/Primary?")):
                     code, kind, body = 200, "video/mp2t", getattr(fixture,"media_bytes",b"fixture")
                     if "master.m3u8" in self.path:
@@ -567,6 +573,57 @@ class ProtocolTest(unittest.TestCase):
                           not any(i["syncing"] for i in self.offline("list")["items"]))
         return response["result"]
 
+    def test_offline_season_candidates_and_fresh_checks(self):
+        self.item_overrides={"bbb":dict(Id="bbb",Type="Season",IsFolder=True,Name="Season 1",SeriesId="ddd")}
+        self.movie.update(Type="Episode",SeriesId="ddd",SeasonId="bbb",IndexNumber=17)
+        def child():
+            return self.call("details",{"itemId":"bbb"})["result"]["children"][0]
+        self.assertEqual(child()["offlineSeason"],"bbb")
+        self.assertEqual(child()["offlineNumber"],17)
+        for field,value in [("IsMissing",True),("IsVirtualItem",True),("SeasonId","aaa"),("Type","Movie"),("CanDownload",False)]:
+            original=dict(self.movie)
+            self.movie[field]=value
+            self.assertNotIn("offlineSeason",child())
+            self.offline("download",expectedSeason="bbb")
+            self.assertNotIn("/Items/abc/Download",self.requests)
+            self.movie=original
+        self.policy["IsDisabled"]=True
+        self.offline("download",expectedSeason="bbb")
+        self.assertNotIn("/Items/abc/Download",self.requests)
+        self.policy["IsDisabled"]=False
+        self.offline("download",expectedSeason="B-BB")
+        self.assertTrue(self.offline("list")["items"][0]["intact"])
+
+    def test_offline_invalid_season_rejected_before_network(self):
+        before=list(self.requests)
+        for season in ["","---","bad/path",False,None]:
+            self.assertIn("error",self.call("offline",dict(action="download",itemId="abc",expectedSeason=season)))
+        self.assertEqual(before,self.requests)
+
+    def test_offline_queue_rejects_stale_identity_before_network(self):
+        before = list(self.requests)
+        for stale in (dict(expectedUser="bbbbbb"), dict(expectedServer="https://other.invalid")):
+            response = self.call("offline", dict(action="download", itemId="abc", **stale))
+            self.assertIn("error", response)
+        self.assertFalse(self.offline("list")["transfers"])
+        self.assertEqual(self.requests, before)
+
+    def test_offline_storage_and_repaired_caption(self):
+        track = self.movie["MediaSources"][0]["MediaStreams"][1]
+        track["Language"] = "el-GR"
+        self.caption_bytes = "WEBVTT\n\n00:01.000 --> 00:03.500\nΚαλημέρα\n\n".encode("cp1253")
+        self.native_settings_save({"repairGreek": True})
+        self.assertGreater(self.offline("list")["freeBytes"], 0)
+        self.offline("download", subtitleIndex=2, expectedServer=self.address, expectedUser="abcdef")
+        row = self.offline("list")["items"][0]
+        self.assertTrue(row["externalSubtitle"])
+        self.assertGreater(row["subtitleCount"], 0)
+        self.assertNotIn("test-token", json.dumps(row))
+        before = list(self.requests)
+        self.offline("play")
+        self.assertEqual(self.call("subtitle", {"itemId":"abc","index":2})["result"]["cues"][0]["text"], "Καλημέρα")
+        self.assertEqual(self.requests, before)
+
     def test_offline_restart_resume_subtitles_sync_and_remove(self):
         self.offline("download", subtitleIndex=2)
         before = list(self.requests)
@@ -638,10 +695,15 @@ class ProtocolTest(unittest.TestCase):
         self.download_release = threading.Event()
         self.call("offline", dict(action="download", itemId="abc"))
         self.wait_for(lambda: "/Items/abc/Download" in self.requests)
+        snapshot=self.offline("transfers")
+        self.assertEqual(set(snapshot), {"transfers","freeBytes"})
+        self.assertEqual([row["id"] for row in snapshot["transfers"]], ["abc"])
+        self.assertNotIn("test-token",json.dumps(snapshot))
         self.assertIn("error", self.call("shutdown"))
         self.offline("cancel")
         self.download_release.set()
         self.wait_for(lambda: not self.offline("list")["transfers"])
+        self.assertFalse(self.offline("transfers")["transfers"])
         self.assertFalse(self.offline("list")["items"])
         self.offline("download")
         self.assertEqual(len(self.offline("list")["items"]), 1)
@@ -1051,6 +1113,22 @@ class ProtocolTest(unittest.TestCase):
         self.assertFalse(self.call("play",{"itemId":"abc"})["result"]["reportProgress"])
         self.call("stop")
         self.assertEqual(self.session_reports,[])
+
+    def test_playback_rate_keeps_media_time_and_rejects_bad_values(self):
+        session=self.call("play",{"itemId":"abc"})["result"]["playSessionId"]
+        for rate in [0,0.49,2.1,"1.25",None,True]:
+            self.assertIn("error",self.call("playback",{**self.sample(session,playbackRate=rate),"action":"start"}))
+        self.assertFalse(self.session_reports)
+        self.call("playback",{**self.sample(session,playbackRate=1.5),"action":"start"})
+        self.wait_for(lambda:len(self.session_reports)>=1)
+        self.assertEqual(self.session_reports[0][1]["PlaybackRate"],1.5)
+        self.call("playback",{**self.sample(session,21000,playbackRate=0.75),"action":"progress"})
+        self.wait_for(lambda:any(path.endswith("/Progress") for path,_ in self.session_reports))
+        body=self.session_reports[-1][1]
+        self.assertEqual((body["PlaybackRate"],body["PositionTicks"]),(0.75,210000000))
+        self.call("stop",self.sample(session,13000))
+        self.wait_for(lambda:any(path.endswith("/Stopped") for path,_ in self.session_reports))
+        self.assertEqual(self.session_reports[-1][1]["PositionTicks"],130000000)
 
     def test_playback_reports_start_pause_seek_and_exact_final_position(self):
         p=self.call("play",{"itemId":"abc"})["result"];session=p["playSessionId"]
@@ -1543,6 +1621,118 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual([item["id"] for item in page["items"]], [expected])
         self.assertFalse(self.writes)
 
+    def test_viewing_insights_scoped_read_and_summary(self):
+        def date(days):
+            return time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(time.time()-86400*days))
+        def item(key,age,**kwargs):
+            row=dict(Id=key,Name="Sample",Type="Movie",Genres=["Drama","drama"],
+                     Path="/private/movie",Overview="sensitive",RunTimeTicks=36000000000,
+                     UserData=dict(Played=True,LastPlayedDate=date(age),IsFavorite=True))
+            row.update(kwargs)
+            return row
+        self.home_discovery={"watched":[item("abc",1),item("A-BC",10),
+            item("def",9,Type="Episode",SeriesName="Show",SeriesId="ffe",Genres=["Drama","Comedy"]),
+            item("eef",41,RunTimeTicks=None),item("aaa",-3),item("bbb",92),
+            item("ddd",2,IsMissing=True),item("invalid/id",1),item("ccc",1,Type="Series"),
+            item("eee",1,UserData=dict(Played=False,LastPlayedDate=date(1))),
+            item("fff",1,UserData=dict(Played=True,LastPlayedDate="bad"))]}
+        self.policy["IsAdministrator"]=False
+        result=self.call("viewingInsights")["result"]
+        week,month,quarter=result["periods"]
+        self.assertEqual((week["movies"],week["episodes"],week["runtimeMinutes"]),(1,0,60))
+        self.assertEqual((month["activeDays"],month["episodes"],month["favorites"]),(2,1,2))
+        self.assertEqual(month["genres"][0],dict(name="Drama",count=2))
+        self.assertEqual(month["series"],[dict(name="Show",count=1)])
+        self.assertEqual(month["recent"][1]["title"],"Show · Sample")
+        self.assertEqual((sum(quarter["activity"]),quarter["unknownRuntime"],quarter["runtimeMinutes"]),(3,1,120))
+        for value in ["sensitive","/private","LastPlayedDate","test-token","PlaybackPositionTicks","SeriesId","http://"]:
+            self.assertNotIn(value,json.dumps(result))
+        queries=[parse_qs(urlsplit(path).query) for path in self.requests if path.startswith("/Users/abcdef/Items?")]
+        self.assertEqual(len(queries),1)
+        self.assertEqual(queries[0]["Limit"],["250"])
+        self.assertEqual(queries[0]["EnableImages"],["false"])
+        self.assertFalse(self.writes)
+
+    def test_viewing_insights_rejects_spoofing_and_revoked_access(self):
+        self.home_discovery={"watched":[]}
+        self.assertIn("error",self.call("viewingInsights",{"userId":"abc"}))
+        self.policy["EnableMediaPlayback"]=False
+        self.assertIn("error",self.call("viewingInsights"))
+        self.policy.update(EnableMediaPlayback=True,IsDisabled=True)
+        self.assertIn("error",self.call("viewingInsights"))
+        self.assertFalse(any("IsPlayed=" in path for path in self.requests))
+        self.assertFalse(self.writes)
+
+    def test_viewing_insights_bounds_and_empty_history(self):
+        self.home_discovery={"watched":"malformed"}
+        self.assertIn("error",self.call("viewingInsights"))
+        self.home_discovery["watched"]=[]
+        self.assertEqual(self.call("viewingInsights")["result"]["periods"][0]["recent"],[])
+        date=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(time.time()-86400))
+        self.home_discovery["watched"]=[dict(Id=f"{i:04x}",Name="a"*200,Type="Movie",Genres=[str(i)],
+            UserData=dict(Played=True,LastPlayedDate=date)) for i in range(260)]
+        result=self.call("viewingInsights")["result"]
+        p=result["periods"][0]
+        self.assertTrue(result["limited"])
+        self.assertEqual((p["movies"],len(p["recent"]),len(p["genres"])),(250,12,5))
+        self.assertEqual(len(p["recent"][0]["title"]),140)
+        self.assertFalse(self.writes)
+
+    def test_desktop_settings_are_private_and_opt_in(self):
+        keys=("desktopMedia","keepAwake","privateBar")
+        settings=self.call("profile",{"action":"get"})["result"]["clientSettings"]
+        for key in keys:
+            self.assertIs(settings[key],False)
+            self.assertIn("error",self.native_settings_save({key:1}))
+        saved=self.native_settings_save(dict.fromkeys(keys,True))["result"]["clientSettings"]
+        self.assertTrue(all(saved[k] for k in keys))
+        self.assertFalse(self.writes)
+
+    def test_tonight_private_ranking(self):
+        # A three-digit hex ID can occur by chance in signed artwork URLs.
+        actor=dict(Id="eed0123456789abcdef0123456789abc",Name="Jo",Type="Actor")
+        seed=dict(Id="aaa",Type="Movie",Name="Private watched title",Genres=["Comedy"],People=[actor],UserData=dict(Played=True))
+        pick=dict(seed,Id="bbb",Name="Pick",UserData=dict(Played=False),RunTimeTicks=54000000001,CommunityRating=6)
+        other=dict(pick,Id="ccc",Name="Other",Genres=["Drama"],People=[],CommunityRating=9)
+        self.home_discovery=dict(watched=[seed],unwatched=[other,pick,seed,dict(pick,Id="B-BB"),
+            dict(pick,Id="ddd",UserData=dict(Played=False,PlaybackPositionTicks=10)),
+            dict(pick,Id="abc",PremiereDate="2099-01-01T00:00:00Z"),dict(pick,Id="def",IsMissing=True)])
+        plain=self.call("tonight",{"personalize":False})["result"]
+        self.assertEqual([x["id"] for x in plain["items"]],["ccc","bbb"])
+        self.assertFalse(any("IsPlayed=true" in path for path in self.requests))
+        result=self.call("tonight",{"personalize":True})["result"]
+        first=result["items"][0]
+        self.assertEqual((first["id"],first["matchActor"],first["matchGenre"],first["minutes"]),("bbb","Jo","Comedy",91))
+        for secret in ["Private watched title",actor["Id"],"LastPlayedDate","test-token"]:
+            self.assertNotIn(secret,json.dumps(result))
+        self.assertFalse(self.writes)
+
+    def test_tonight_history_failure_keeps_sample(self):
+        self.home_discovery=dict(unwatched=[dict(Id="abc",Type="Movie",Name="X",UserData=dict(Played=False))],
+                                 watched="malformed")
+        result=self.call("tonight",{"personalize":True})["result"]
+        self.assertTrue(result["historyFailed"])
+        self.assertFalse(result["hasHistory"])
+        self.assertEqual(result["items"][0]["id"],"abc")
+        self.home_discovery["unwatched"]="malformed"
+        self.assertIn("error",self.call("tonight",{"personalize":True}))
+        self.assertFalse(self.writes)
+
+    def test_tonight_permissions_and_limits(self):
+        self.home_discovery=dict(unwatched=[dict(Id=f"{i:04x}",Type="Movie",Name="X",UserData=dict(Played=False)) for i in range(60)])
+        for params in [{},{"personalize":1},{"personalize":True,"userId":"abc"}]:
+            self.assertIn("error",self.call("tonight",params))
+        result=self.call("tonight",{"personalize":True})["result"]
+        self.assertEqual(len(result["items"]),48)
+        self.assertFalse(result["hasHistory"])
+        self.assertFalse(self.call("profile",{"action":"get"})["result"]["clientSettings"]["personalizeTonight"])
+        self.assertTrue(self.native_settings_save({"personalizeTonight":True})["result"]["clientSettings"]["personalizeTonight"])
+        self.policy["EnableMediaPlayback"]=False
+        self.requests.clear()
+        self.assertIn("error",self.call("tonight",{"personalize":True}))
+        self.assertFalse(any("IsPlayed=" in path for path in self.requests))
+        self.assertFalse(self.writes)
+
     def test_home_smart_dates_and_priority(self):
         def date(days):
             return time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(time.time()-86400*days))
@@ -1804,6 +1994,12 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(self.writes,[])
 
     def prepare_admin_users(self):
+        self.crash_backend()
+        path=Path(self.directory.name)/"config/finarchy/config.json"
+        config=json.loads(path.read_text())
+        config["userId"]=self.admin_id
+        path.write_text(json.dumps(config))
+        self.start_backend()
         self.profile_user["Id"]=self.admin_id
         self.admin_users[self.admin_id]={**self.profile_user,"Name":self.account_name,"Policy":self.policy}
 
@@ -2364,6 +2560,98 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(self.writes, [])
         self.assertIn("overview, scan status, or explicit", self.call("dashboard", {"action":"restart","confirmed":True})["error"]["message"])
 
+    def test_dashboard_intelligence_counts_all_sessions_without_extra_requests(self):
+        self.dashboard_info["HasPendingRestart"] = True
+        def watching(method, paused=False, **info):
+            return dict(NowPlayingItem={"Name":"Film"}, PlayState=dict(PlayMethod=method, IsPaused=paused),
+                        TranscodingInfo=info)
+        self.dashboard_sessions = [
+            watching("Transcode", IsVideoDirect=False, IsAudioDirect=True, Bitrate=4500000,
+                     Width=1920, Height=1080, TranscodeReasons=["VideoCodecNotSupported",
+                     "VideoLevelNotSupported", "SubtitleCodecNotSupported", "private-reason"],
+                     Path="private-path", VideoCodec="private-codec"),
+            watching("Transcode", IsVideoDirect=True, IsAudioDirect=False, Bitrate=500000),
+            watching("DirectStream"), watching("private-method"),
+            watching("Transcode", True, Bitrate=8000000, IsVideoDirect=False),
+            dict(TranscodingInfo={"Bitrate":9000000}),
+        ] + [watching("DirectPlay", Bitrate=8000000, IsVideoDirect=False)]*101
+        before = len(self.requests)
+        result = self.call("dashboard")["result"]
+        self.assertEqual(self.requests[before:], ["/Users/Me", "/System/Info", "/Sessions",
+                         "/System/ActivityLog/Entries?StartIndex=0&Limit=20", "/Users/Me"])
+        self.assertTrue(result["server"]["pendingRestart"])
+        self.assertEqual(result["sessionTotal"], 107)
+        self.assertEqual(len(result["sessions"]), 100)
+        self.assertEqual(result["playback"], dict(playing=105, paused=1, directPlay=101,
+                         directStream=1, transcoding=2, unknown=1, videoEncodes=1,
+                         ratedTranscodes=2, outputBitrate=5000000))
+        first = result["sessions"][0]
+        self.assertEqual(first["method"], "Transcode")
+        self.assertEqual(first["transcode"], dict(videoDirect=False, audioDirect=True,
+                         bitrate=4500000, width=1920, height=1080, reasons=["video","subtitles"]))
+        self.assertIsNone(result["sessions"][-1]["transcode"])
+        self.assertNotIn("private-", json.dumps(result))
+        self.assertFalse(self.writes)
+
+    def test_dashboard_intelligence_rejects_malformed_and_stale_metrics(self):
+        self.dashboard_info["HasPendingRestart"] = "true"
+        self.dashboard_sessions = [
+            {"NowPlayingItem":{}, "PlayState":{"PlayMethod":"Transcode"},
+             "TranscodingInfo":{"IsVideoDirect":"false","Bitrate":2**50,
+                "Width":-100, "Height":90000, "TranscodeReasons":["private-value"]*32+["DirectPlayError"]}},
+            {"PlayState":{"PlayMethod":"Transcode"}, "TranscodingInfo":{"IsVideoDirect":False}},
+            {"NowPlayingItem":{}, "PlayState":{"IsPaused":True,"PlayMethod":"Transcode"}},
+        ]
+        result = self.call("dashboard")["result"]
+        self.assertIsNone(result["server"]["pendingRestart"])
+        self.assertEqual(result["playback"]["ratedTranscodes"], 0)
+        self.assertEqual(result["playback"]["videoEncodes"], 0)
+        self.assertEqual(result["sessions"][0]["transcode"], dict(videoDirect=None, audioDirect=None,
+                         bitrate=None, width=None, height=None, reasons=[]))
+        self.assertIsNone(result["sessions"][1]["transcode"])
+        self.assertEqual(result["sessions"][2]["method"], "Idle")
+        self.assertFalse(self.writes)
+
+    def test_admin_routes_require_same_active_identity(self):
+        self.prepare_admin_users()
+        for actor,disabled in [(self.other_id,False),(self.admin_id,"false"),(None,False)]:
+            self.profile_user["Id"]=actor
+            self.policy["IsDisabled"]=disabled
+            account=self.call("account")["result"]
+            self.assertFalse(account["administrator"])
+            self.assertNotIn("dashboard",account["urls"])
+            for method in ["dashboard","libraries","tasks","users","plugins"]:
+                before=len(self.requests)
+                self.assertIn("error",self.call(method))
+                self.assertEqual(self.requests[before:],["/Users/Me"])
+            self.assertIn("error",self.call("dashboard",{"action":"scanStatus"}))
+        self.assertFalse(self.writes)
+
+    def test_admin_dashboard_rejects_mismatched_known_server(self):
+        self.crash_backend()
+        path=Path(self.directory.name)/"config/finarchy/config.json"
+        config=json.loads(path.read_text())
+        config["serverId"]="123456"
+        path.write_text(json.dumps(config))
+        self.start_backend()
+        self.assertIn("error",self.call("dashboard"))
+        self.assertNotIn("/Sessions",self.requests)
+        self.assertFalse(self.writes)
+
+    def test_profile_operations_require_matching_account(self):
+        self.profile_user["Id"]="bbbbbb"
+        for action in ["get","policy.save","image.delete","password.change","configuration.save","client.save"]:
+            result=self.call("profile",{"action":action,"confirmed":True})
+            self.assertIn("account changed",result["error"]["message"])
+        self.assertFalse(self.writes)
+
+    def test_dashboard_rejects_wrong_administrator_identity(self):
+        self.profile_user["Id"] = "fedcba"
+        self.assertIn("error", self.call("dashboard"))
+        self.assertIn("error", self.call("dashboard", {"action":"scanAll","confirmed":True}))
+        self.assertNotIn("/Sessions", self.requests)
+        self.assertFalse(self.writes)
+
     def test_native_dashboard_devices_prioritize_viewers_and_allowlist_watch_details(self):
         idle = {"DeviceName":"Idle TV", "PlayState":{"PositionTicks":1000,"IsPaused":True}}
         paused = {"DeviceName":"Paused phone", "NowPlayingItem":{"Name":"Film","Type":"Movie","Id":"../private-path","RunTimeTicks":10}, "PlayState":{"IsPaused":True,"PositionTicks":-1}}
@@ -2636,7 +2924,7 @@ class ProtocolTest(unittest.TestCase):
         self.prepare_stored_preferences()
         p=self.call("profile",{"action":"get"})["result"]
         self.assertEqual(p["clientSettings"]["defaultVolume"],80)
-        self.assertEqual(len(p["clientSettingsFields"]),41)
+        self.assertEqual(len(p["clientSettingsFields"]),49)
         self.assertTrue(p["clientSettings"]["autoplayNext"])
         self.assertEqual({f["section"] for f in p["clientSettingsFields"]},{4,5,6,7,8,9})
         self.assertEqual(self.call("status")["result"]["clientSettings"],p["clientSettings"])
@@ -3019,6 +3307,45 @@ class ProtocolTest(unittest.TestCase):
             self.assertIsNone(self.call("library",{"parentId":"aaa"})["result"]["items"][0]["episodeCode"])
         self.movie.update(Type="Movie",ParentIndexNumber=3,IndexNumber=1)
         self.assertIsNone(self.call("library",{"parentId":"aaa"})["result"]["items"][0]["episodeCode"])
+        self.assertFalse(self.writes)
+
+    def test_cinema_timeline_uses_lazy_signed_images_and_valid_chapters(self):
+        sheet=dict(Width=160,Height=90,TileWidth=2,TileHeight=2,ThumbnailCount=10,Interval=10000)
+        self.movie.update(Trickplay={"abc":{"160":sheet}},Chapters=[
+            dict(Name="<b>Start</b>",StartPositionTicks=0,ImageTag="private-tag",ImagePath="/private/file"),
+            dict(Name="bad",StartPositionTicks=-1),dict(Name="Part two",StartPositionTicks=500000000),
+            dict(StartPositionTicks=500000000),dict(StartPositionTicks=1000000000)])
+        timeline=self.call("play",{"itemId":"abc"})["result"]["timeline"]
+        self.assertEqual([x["ms"] for x in timeline["chapters"]],[0,50000])
+        self.assertNotIn("private",json.dumps(timeline))
+        self.assertFalse(any("Trickplay/" in path or "Images/Chapter" in path for path in self.requests))
+        urls=timeline["trickplay"]["urls"]
+        self.assertEqual(len(urls),3)
+        self.assertEqual(self.local_media(urls[1]),self.logo_bytes)
+        self.assertIn("/Videos/abc/Trickplay/160/1.jpg?mediaSourceId=abc", self.requests)
+        self.assertEqual(self.local_media(timeline["chapters"][0]["image"]),self.logo_bytes)
+        self.local_media(urls[1].replace("/1.jpg","/2.jpg"),404)
+        self.call("stop")
+        self.call("logout")
+        self.local_media(urls[1],404)
+
+    def test_cinema_rejects_malformed_and_wrong_edition_sheets(self):
+        sheet=dict(Width=320,Height=180,TileWidth=10,TileHeight=10,ThumbnailCount=42,Interval=5000)
+        self.movie["Trickplay"]={"def":{"320":sheet},"abc":{"320":dict(sheet,Interval=0),
+            "640":dict(sheet,Width=640,TileWidth=9999)}}
+        self.movie["Chapters"]=[dict(Name="a"*900,StartPositionTicks=n*10000) for n in range(500)]
+        result=self.call("play",{"itemId":"abc"})["result"]["timeline"]
+        self.assertIsNone(result["trickplay"])
+        self.assertEqual(len(result["chapters"]),128)
+        self.assertEqual(len(result["chapters"][0]["name"]),120)
+
+    def test_cinema_settings_are_local_and_opt_in(self):
+        defaults=self.call("profile",{"action":"get"})["result"]["clientSettings"]
+        self.assertFalse(defaults["ambientLight"] or defaults["trailerAutoplay"])
+        changes=dict(ambientLight=True,trailerAutoplay=True,cinematicMotion=False,seekPreviews=False)
+        self.assertIn("error",self.native_settings_save({"trailerAutoplay":"true"}))
+        saved=self.native_settings_save(changes)["result"]["clientSettings"]
+        self.assertEqual({key:saved[key] for key in changes},changes)
         self.assertFalse(self.writes)
 
     def test_cinema_edition_rechecks_source_and_keeps_paths_private(self):

@@ -170,6 +170,8 @@ Item {
   property int _profileGeneration: 0
   property bool mpv: false
   property var playing: null
+  property var desktopStatus:null
+  signal desktopControl(string action)
   property bool advancedOpening: false
   readonly property alias together: watchGroup
   SyncPlay { id: watchGroup; service: root }
@@ -263,16 +265,24 @@ Item {
   property int _previewGeneration: 0
   property bool previewLoading: false
   property string previewUrl: ""
+  property string trailerCandidate: ""
+  property bool automaticPreview: false
   function closePreview() {
+    root.trailerCandidate=""
     ++root._previewGeneration
     root.previewLoading=false
     var url=root.previewUrl
     root.previewUrl=""
+    root.automaticPreview=false
     if (url) call("closePreview",{url:url},function(){})
   }
-  function openPreview() {
+  function openPreview(automatic) {
     var item=root.detail
+    if (automatic===true && (root.trailerCandidate!==item?.id || root.clientSettings?.trailerAutoplay!==true)) return
+    if (automatic!==true && root.automaticPreview) closePreview()
     if (!item?.localTrailer || root.playing || root.previewLoading || root.previewUrl || !root.windowOpen) return
+    root.trailerCandidate=""
+    root.automaticPreview=automatic===true
     var generation=++root._previewGeneration, server=root.server, user=root.userId
     root.previewLoading=true
     root.lastError=""
@@ -285,7 +295,8 @@ Item {
       }
       root.previewLoading=false
       if (error || !/^http:\/\/127\.0\.0\.1:\d+\/play\/[0-9a-f]{64}$/.test(result?.url || "")) {
-        root.lastError=qsTr("Could not open the local trailer.")
+        if (!root.automaticPreview) root.lastError=qsTr("Could not open the local trailer.")
+        root.automaticPreview=false
         return
       }
       root.previewUrl=result.url
@@ -427,6 +438,7 @@ Item {
       root.clientSettingsError = root.configured ? String(status.clientSettingsError || "") : ""
     }
     if (accountChanged) {
+      root.resetSuggestions()
       root.closePreview()
       ++root._detailGeneration
       root.detail=null
@@ -983,7 +995,7 @@ Item {
       if (generation !== root._dashboardGeneration || !root.configured || server !== root.server || user !== root.userId) return
       root.dashboardBusy = false
       if (error) { root.dashboardError = error; return }
-      root.dashboardData = result
+      root.dashboardData = Object.assign({}, result, {receivedAt:Date.now()})
     })
   }
 
@@ -1383,6 +1395,7 @@ Item {
     root.selectedSubtitle = -1
     root.lastError = ""
     var generation = ++root._detailGeneration
+    var previewToken=root._previewGeneration
     var server=root.server, user=root.userId
     call("details", {itemId: item.id}, function(result, error) {
       if (generation !== root._detailGeneration || root.detail?.id!==item.id || server!==root.server || user!==root.userId) return
@@ -1394,6 +1407,9 @@ Item {
       root.rememberPage("details:"+item.id,preview)
       root.detail = result
       root.selectedSubtitle = Number.isInteger(result.selectedSubtitle) ? result.selectedSubtitle : -1
+      if (previewToken===root._previewGeneration && root.clientSettings?.trailerAutoplay===true &&
+          result.type==="Movie" && result.localTrailer===true && result.id===item.id && root.windowOpen && !root.playing)
+        root.trailerCandidate=result.id
     })
   }
 
@@ -1891,6 +1907,10 @@ Item {
 
   function requestBackendAction(action, callback) {
     if ((action !== "restart" && action !== "exit") || root.backendActionPending) return
+    if (offlineStore.queueBusy) {
+      if (callback) callback(qsTr("Finish or cancel queued downloads before quitting or restarting."))
+      return
+    }
     if (!backend.running) {
       if (action === "restart") startBackend()
       else { root.backendStopped = true; root._backendWanted = false }

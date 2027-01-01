@@ -213,7 +213,21 @@ fn library_page(state: &State, params: &Value, page_size: u64) -> Result<Value, 
     let items: Vec<Value> = list
         .iter()
         .filter(|item| crate::media::valid_id(&string_of(item, "Id")))
-        .map(|item| crate::present_item(state, item))
+        .map(|item| {
+            let mut row = crate::present_item(state, item);
+            // Folder listings may omit CanDownload. Check actual permission
+            // and season membership on the fresh item before fetching bytes.
+            if state.temporary.is_none()
+                && crate::offline::season_episode(item, &parent)
+                && item["CanDownload"] != false
+            {
+                row["offlineSeason"] = json!(parent);
+                row["offlineNumber"] = json!(item["IndexNumber"]
+                    .as_u64()
+                    .filter(|n| *n <= u32::MAX as u64));
+            }
+            row
+        })
         .collect();
     Ok(
         json!({"items":items,"total":data["TotalRecordCount"].as_u64().unwrap_or(items.len() as u64),"start":params["start"].as_u64().unwrap_or(0),"pageSize":page_size}),

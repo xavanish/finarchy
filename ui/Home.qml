@@ -8,6 +8,10 @@ Item {
   id: root
   required property var service
   property bool requestsOpen: false
+  property alias picker: tonight
+  Tonight { id:tonight; service:root.service }
+  property alias insights: viewing
+  ViewingInsights { id:viewing; service:root.service }
   signal shortcutsRequested()
   signal requestsRequested()
   readonly property var preferences: service.clientSettings || ({})
@@ -92,16 +96,34 @@ Item {
       Item {
         width: parent.width
         height: Math.max(primary.height, social.y + social.height)
-        Row {
+        Flow {
           id: primary
+          width:Math.min(parent.width,refresh.width+pick.width+historyButton.width+help.width+3*spacing)
           spacing: Style.space(8)
           Button {
+            id:refresh
             objectName: "homeRefresh"
             text: root.service.loading ? "Refreshing…" : "Refresh"
             bordered: true
             onClicked: if (!root.service.loading) {root.service.refreshBranding();root.service.refresh()}
           }
           Button {
+            id:pick
+            objectName:"homeTonight"
+            text:qsTr("Pick for tonight")
+            enabled:root.service.configured && !root.service.serverBusy
+            onClicked:tonight.open()
+          }
+          Button {
+            id:historyButton
+            objectName:"homeViewing"
+            text:qsTr("My viewing")
+            bordered:true
+            enabled:root.service.configured && !root.service.serverBusy && !root.service.playing
+            onClicked:viewing.open()
+          }
+          Button {
+            id:help
             objectName: "finarchyShortcutHelpButton"
             text: "?"
             tooltipText: qsTr("Shortcuts")
@@ -136,10 +158,36 @@ Item {
         }
       }
       Text {
-        visible: root.service.loading
+        visible: root.service.loading && !welcome.visible
         text: "Loading…"
         color: Commons.Color.muted
         font.family: Style.fontFamily
+      }
+      Rectangle {
+        id:welcome
+        objectName:"finarchyWelcome"
+        visible:!!root.service.loading && !root.service.sections.length && !root.service.continueItems.length && !root.extraRowsShown
+        width:parent.width
+        height:Style.space(208)
+        radius:Style.space(14)
+        gradient:Gradient {
+          orientation:Gradient.Horizontal
+          GradientStop { position:0; color:Qt.tint(Commons.Color.background,Qt.alpha(Commons.Color.accent,0.28)) }
+          GradientStop { position:1; color:Commons.Color.background }
+        }
+        Column {
+          anchors.centerIn:parent; width:parent.width-Style.space(40); spacing:Style.space(10)
+          DetailText {
+            width:parent.width; horizontalAlignment:Text.AlignHCenter
+            text:root.service.userName ? qsTr("Welcome back, %1").arg(root.service.userName) : qsTr("Welcome to Finarchy")
+            font.bold:true; font.pixelSize:Style.space(26); maximumLineCount:1; elide:Text.ElideRight
+          }
+          DetailText {
+            width:parent.width; horizontalAlignment:Text.AlignHCenter
+            text:qsTr("Loading your library · %1").arg(root.service.serverBranding?.name || "Finarchy")
+            maximumLineCount:1; elide:Text.ElideRight
+          }
+        }
       }
       Text {
         width: parent.width

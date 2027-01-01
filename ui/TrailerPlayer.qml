@@ -8,7 +8,7 @@ import "theme" as Commons
 Controls.Popup {
   id: root
   required property var service
-  readonly property string route: service?.previewUrl || ""
+  readonly property string route: service?.automaticPreview ? "" : service?.previewUrl || ""
   onRouteChanged: if (route) open(); else close()
   objectName: "finarchyTrailer"
   anchors.centerIn: parent

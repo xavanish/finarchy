@@ -12,6 +12,26 @@ Item {
   readonly property bool folder: item.isFolder === true
   readonly property bool alternate: !!item.editionId && (item.editions || []).some(e=>e.id===item.editionId && !e.primary)
   readonly property string titleId: item.id || ""
+  property bool covered:false
+  property alias seasonPicker:seasonDownloads
+  SeasonDownloads {id:seasonDownloads; service:root.service}
+  readonly property bool trailerAllowed: !covered && !!titleId && !!service.windowOpen && Window.active &&
+    service.clientSettings?.trailerAutoplay===true && item.type==="Movie" && item.localTrailer===true &&
+    !service.detailLoading && !service.playing && !service.serverBusy && !service.actionMode &&
+    !service.backendActionPending && !service.advancedOpening && !service.together?.active &&
+    !service.playbackSyncError && !service.playbackRecoveryCount && !service.interruptedPlayback &&
+    !detailsScroll.moving && detailsScroll.contentY<banner.y+banner.height/2
+  onTrailerAllowedChanged: if (!trailerAllowed && service?.automaticPreview) service.closePreview()
+  Timer {
+    id:autoTrailer
+    interval:3000
+    running:root.trailerAllowed && root.service.trailerCandidate===root.titleId
+    onTriggered:if(root.trailerAllowed) root.service.openPreview(true)
+  }
+  HoverHandler {
+    onPointChanged:if(autoTrailer.running)autoTrailer.restart()
+  }
+  TapHandler { onTapped:if(autoTrailer.running)autoTrailer.restart() }
   readonly property bool showSimilar: ["Movie","Series"].includes(item.type)
   onShowSimilarChanged: if (showSimilar) resetTimer.restart()
   readonly property var cast: people.filter(p=>p.name && ["Actor","Director","Writer","Producer","GuestStar"].includes(p.type))
@@ -51,6 +71,7 @@ Item {
     similar=[]; credits=[]; personId=""; personName=""
     similarFailed=false; creditsFailed=false; creditsLoading=false
     resetTimer.restart()
+    if (service?.clientSettings?.cinematicMotion!==false) bannerReveal.restart()
   }
   Timer {
     id: resetTimer
@@ -128,10 +149,23 @@ Item {
         color:"#101118"
         clip:true
         Artwork {
+          id:backdrop
           anchors.fill:parent
           candidates: root.item.backdropImages || root.item.landscapeImages || []
           requestedWidth: 1280
           visible:candidates.length>0
+        }
+        NumberAnimation {
+          id:bannerReveal;target:backdrop;property:"scale"
+          from:1.04;to:1;duration:Style.duration(420);easing.type:Easing.OutCubic
+        }
+        Loader {
+          anchors.fill:parent
+          active:root.trailerAllowed && !!root.service.automaticPreview && !!root.service.previewUrl
+          sourceComponent:MutedTrailer {
+            route:root.service.previewUrl
+            onFinished:root.service.closePreview()
+          }
         }
         Rectangle {
           anchors.fill:parent
@@ -148,6 +182,14 @@ Item {
             GradientStop { position:0.34; color:"transparent" }
             GradientStop { position:1; color:"#ef090a0f" }
           }
+        }
+        Button {
+          objectName:"stopAutomaticTrailer"
+          anchors { right:parent.right; top:parent.top; margins:Style.space(12) }
+          visible:!!root.service.automaticPreview
+          text:qsTr("Stop muted preview")
+          bordered:true; z:2
+          onClicked:root.service.closePreview()
         }
         Column {
           anchors { left:parent.left; bottom:parent.bottom; margins:Style.space(24) }
@@ -294,13 +336,13 @@ Item {
               Button {
                 objectName: "finarchySaveOffline"
                 visible: !!root.service.downloads && root.item.canDownload === true && ["Movie","Episode"].includes(root.item.type)
-                enabled: !root.alternate && !root.service.detailLoading && !root.service.serverBusy
+                enabled: !root.alternate && !root.service.detailLoading && !root.service.serverBusy && !root.service.temporaryConnectionId
                 readonly property bool saved: !!root.service.downloads && root.service.downloads.contains(root.item.id)
-                text: saved ? qsTr("View downloads") : qsTr("Save offline")
+                text: saved ? qsTr("View downloads") : root.service.downloads?.queueBusy ? qsTr("Add to queue") : qsTr("Save offline")
                 bordered: true
                 onClicked: {
-                  root.service.downloads.show()
                   if (!saved) root.service.downloads.act("download",root.item)
+                  root.service.downloads.show()
                 }
               }
               Button {
@@ -423,9 +465,18 @@ Item {
         readonly property var entries:root.item.children || []
         readonly property bool episodes:root.item.type==="Season"
         readonly property int columns:Math.max(1,Math.floor((width+spacing)/Style.space(episodes ? 244 : 164)))
-        Row {
+        Flow {
+          width:parent.width
           spacing:Style.space(10)
           DetailText { text: grid.episodes ? qsTr("Episodes") : qsTr("Seasons"); font.pixelSize:Style.space(20); font.bold:true }
+          Button {
+            objectName:"chooseOfflineEpisodes"
+            visible:grid.episodes && !!root.service.downloads?.account && grid.entries.some(i=>i.offlineSeason===root.titleId)
+            enabled:!root.service.detailLoading && !root.service.serverBusy && !root.service.backendActionPending
+            text:qsTr("Save episodes…")
+            bordered:true
+            onClicked:seasonDownloads.open()
+          }
           Button { visible:grid.entries.length>12; enabled:grid.pageIndex>0; text:"‹"; bordered:true; onClicked:--grid.pageIndex }
           DetailText { visible:grid.entries.length>12; text:(grid.pageIndex+1)+" / "+Math.ceil(grid.entries.length/12) }
           Button { visible:grid.entries.length>12; enabled:(grid.pageIndex+1)*12<grid.entries.length; text:"›"; bordered:true; onClicked:++grid.pageIndex }

@@ -105,7 +105,7 @@ fn administrator(state: &State) -> Result<(), String> {
         return Err("Not signed in.".into());
     }
     let user = request(state, "GET", "/Users/Me", &[], None)?;
-    if user["Policy"]["IsAdministrator"] != true || user["Policy"]["IsDisabled"] == true {
+    if !crate::account::active_administrator(state, &user) {
         return Err("Library management requires an active administrator.".into());
     }
     Ok(())

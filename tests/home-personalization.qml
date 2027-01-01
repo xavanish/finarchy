@@ -109,7 +109,41 @@ ShellRoot {
       test.verify(state.detail.overview==="Cached summary" && state.detailLoading,"cached presentation appears while live details load")
       state.calls.slice(-1)[0].callback({id:"movie",overview:"Fresh summary",selectedSubtitle:3},"")
       test.verify(state.detail.overview==="Fresh summary" && state.selectedSubtitle===3,"fresh details restore current subtitle choices")
+      const picker=home.picker
+      test.verify(!state.calls.some(c=>c.method==="tonight"),"no picker reads at startup")
+      test.find(home,"homeTonight").clicked()
+      const request=state.calls.slice(-1)[0]
+      test.verify(request.method==="tonight" && request.params.personalize===false,"picker defaults to no history")
+      const sample={items:[{id:"abc",title:"Short",minutes:90,actors:["One"],genres:["Comedy"],rating:8},
+        {id:"def",title:"Long",minutes:91,actors:["Two"],genres:["Drama"]}]}
+      request.callback(sample,"")
+      const count=state.calls.length
+      test.find(picker.contentItem,"tonightMood").currentIndex=1
+      test.verify(picker.matches.length===1 && picker.pick.id==="abc","mood filters by genre")
+      picker.resetFilters()
+      test.find(picker.contentItem,"tonightActor").text="tWo"
+      test.verify(picker.pick.id==="def","cast filter ignores case")
+      test.find(picker.contentItem,"tonightTime").currentIndex=2
+      test.verify(!picker.pick,"runtime excludes longer films")
+      test.find(picker.contentItem,"tonightActor").clear()
+      test.verify(picker.pick.minutes===90 && count===state.calls.length,"inclusive runtime and local filters")
+      picker.resetFilters()
+      test.find(picker.contentItem,"tonightGenre").currentIndex=2
+      test.verify(picker.pick.id==="def","genre selection")
+      picker.fetchPicks()
+      state.calls.slice(-1)[0].callback(null,"server error")
+      test.verify(!picker.busy && !picker.pick && !!picker.message,"failed read clears result and allows retry")
+      picker.fetchPicks()
+      state.calls.slice(-1)[0].callback(sample,"")
+      test.verify(!!picker.pick && !picker.message,"retry restores results")
+      const check=test.find(picker.contentItem,"tonightPersonal")
+      check.checked=true
+      check.clicked()
+      const latePick=state.calls.slice(-1)[0]
+      test.verify(latePick.params.personalize && !picker.pick,"history is explicit")
       state.applyStatus({configured:true,server:"https://two.example.invalid",userId:"user-b",clientSettings:test.settings,playbackSync:{},connections:{entries:[]}})
+      latePick.callback(sample,"")
+      test.verify(!picker.visible && !picker.pool.length,"account switch clears picker and ignores late replies")
       test.verify(!state.cachedPage("details:movie"),"switching accounts evicts cached title previews")
       stale.callback({recommended:[movie],favorites:[movie]},"")
       test.verify(state.homeSuggestions.recommended.length===0&&state.homeSuggestions.favorites.length===0,"late responses cannot leak another profile's recommendations or favorites")

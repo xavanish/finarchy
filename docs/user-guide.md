@@ -4,7 +4,58 @@
 
 [Offline mode](../README.md#offline-mode) · [Watch Together](../README.md#watch-together) · [Advanced player](../README.md#optional-embedded-mpv-player)
 
+### Offline trips
+
+From a season, choose **Save episodes…**. Select individual episodes or
+use **Select unwatched** to fill available slots from the loaded season.
+Review the list, then press **Queue**. Finarchy orders episodes by number
+when available and skips copies already saved or queued. The session queue
+holds 24 titles including active and failed jobs. Keep the shell running.
+Downloads use the original edition and each episode’s subtitle preferences.
+Use individual episode details to pick a specific track. A saved account
+and Jellyfin download permission are required. Wait for **Ready offline**.
+
+In **Home → Downloads**, change **All downloads** to **Trip planner**.
+Choose 30–360 minutes and optionally require a saved subtitle track.
+The planner considers unfinished videos in the selected sort order, skipping
+any that exceed the remaining time. It uses your local position at 1×.
+Copies with unknown length, missing files, active sync or conflicting
+progress are excluded. Search narrows the plan. Start each title manually.
+
+**Watched and synced** shows the video size of the matching completed
+copies. Pending progress, conflicts and active sync exclude a copy from
+this review. **Remove** still requires confirmation for each local copy.
+
 ### Personalized Home
+
+**My viewing** summarizes your signed-in account. Choose 7, 30 or 90 UTC
+calendar days, including today. Hover over the chart for a daily count.
+The panel ranks up to five genres and five series, and lists up to 12 recent
+titles. **Details** opens the selected movie or episode without starting it.
+
+Jellyfin supplies up to 250 recently played movies and episodes marked
+watched. Each title counts once, on its latest valid play date. An episode
+counts toward its series when a series ID and name are available. Titles
+can belong to multiple genres. **Title runtime** adds known lengths, so a
+rewatch, partial play or a change of playback speed can make your actual
+viewing time different. The panel flags missing lengths and the sample cap.
+
+Opening or refreshing the panel reads your own Jellyfin history. Date
+filters use the same snapshot. Closing the panel or switching accounts clears
+it. Finarchy saves no separate history for this feature.
+
+Open **Pick for tonight** for a sample of up to 48 unwatched movies.
+**Another pick** cycles through matches. **New sample** asks Jellyfin for
+a fresh selection, which may overlap. Only **Play** starts the movie.
+Mood uses English genre tags. For localized metadata, try the genre list.
+Runtime limits exclude unknown lengths, and actor search covers up to
+12 credited actors per movie. Filters run locally within this sample.
+
+Favorites get a boost and community ratings break ties. **Use recent watches**
+asks Jellyfin for up to 16 recently played movies. Finarchy compares genres
+and actors on this device and explains matches with the three closest films.
+It saves no additional viewing history and contacts no outside recommendation
+service. Closing clears the picks. Set the default under **All settings → Home**.
 
 **Spotlight** features up to six movies and series with landscape artwork.
 It mixes recently added titles across libraries with up to two suggestions
@@ -97,6 +148,12 @@ grids of up to 12 episodes at a time with preserved scroll and progress. When mu
 media sources exist, **Edition** appears and refreshes streams, duration and subtitle
 choices for regular and Advanced playback. Local trailers play inside Finarchy on
 request without watch reporting; external trailer links open in your browser.
+With **Display → Autoplay muted local trailers** enabled, opening a movie
+with a local trailer starts a silent banner preview after three seconds.
+It runs for up to 30 seconds. **Stop muted preview**, scrolling away, losing
+window focus or starting playback ends it. The **Trailer** button opens
+the regular player with sound. Finarchy never autoplays external links.
+
 Community and critic scores keep their Jellyfin labels, and third-party ratings such
 as IMDb, TMDB or Rotten Tomatoes require explicitly attributed metadata; Finarchy
 makes no automatic third-party rating requests. Series and seasons show their children. Play/resume, favorite, and watched actions
@@ -129,6 +186,34 @@ card's orientation. Home/library and details pages use faster local scrolling
 (120 scaled pixels per wheel notch and a 1.5× touchpad pixel-delta multiplier),
 without changing desktop-wide settings or sideways poster-row gestures.
 
+Hover over the seek bar for a timestamp. When available, Finarchy shows
+the chapter name and Jellyfin trickplay thumbnail or chapter image. Select
+**Chapters** and click a row or use Up/Down and Enter to jump without
+changing pause state. Escape closes the list. Chapter and trickplay data
+depend on the selected online edition; offline copies retain time-only seeking.
+
+### Solo playback controls
+
+Open **Playback settings** in Qt or **Settings** in Advanced playback.
+The controls apply to this session, including PiP. A new session, including
+a quality change that reopens the player, starts with the defaults.
+
+- **Speed:** use `[` and `]` for 0.25× steps between 0.5× and 2×.
+  Press `\` for normal speed. Resume positions stay on the media timeline.
+- **Jump to time:** enter `8:15` or `1:08:15` and press Enter. The video
+  must support seeking. Jumping while paused keeps it paused.
+- **Section repeat:** on seekable Direct Play or offline video, press `L`
+  to mark A, then `L` at B to repeat, then `L` to stop repeating.
+  Choose B at least one second after A and half a second before the end.
+  A manual seek clears an active loop. Automatic marker skips are suspended
+  during repeat. Transcoded streams do not offer section repeat.
+- **Timed pause:** select 5–90 minutes and click **Pause in …**. The clock
+  continues while paused. Expiry never resumes or stops a paused video.
+  The timer ends with this session and does not prevent next-episode autoplay
+  if the video finishes first. Use **Cancel** to remove the timer.
+
+Watch Together keeps control of the shared timeline.
+
 Playback uses Qt Multimedia with direct play by default. Controls: Space to pause/play,
 Left/Right and the rewind/fast-forward buttons to seek **15 seconds** by default
 (custom distances remain available in Profile → Controls), and a **top-left arrow overlay** to stop and return
@@ -144,7 +229,14 @@ do not count as movement. Idle audio, subtitle and quality popups close with the
 remain visible while the HUD is hidden, and video fills the former control area.
 Fullscreen notices and progress/recovery banners fade with the HUD and reappear
 on input; their messages and recovery state are retained, never silently cleared.
-Escape while windowed still stops and returns to browsing. Stopping playback or
+During solo playback on Hyprland, choose **PiP** or press **Ctrl+P** to
+pin the player across workspaces. This works in the Qt and embedded mpv
+players. Move or resize it with your normal window manager controls.
+Use **Restore**, **Escape**, **Ctrl+P** or a double-click to return to the
+regular window without interrupting playback. **Stop** returns to browsing.
+Next Up and progress recovery also restore the regular window.
+
+Escape in the regular window still stops and returns to browsing. Stopping playback or
 closing the window clears fullscreen for the next session. Two-finger
 vertical scrolling over the video adjusts Finarchy's playback volume: fingers up
 increase it, fingers down decrease it (including with natural scrolling enabled).
@@ -282,7 +374,27 @@ helper and opens the window. Quit closes the window and stops the helper; click
 the bar icon to start Finarchy again. Restart and Quit keep the desktop shell
 running and refuse to interrupt downloads. The actions respect pending saves,
 unsaved edits, and playback confirmation. Escape dismisses the menu; Up/Down
-and Enter support keyboard selection.
+and Enter support keyboard selection. During solo playback, middle-click the
+icon to pause or resume. Right-click for elapsed time, speed, mute, PiP and
+seek controls. Back and Forward follow your configured distances. These
+controls are hidden during Watch Together.
+
+Under **All settings → Controls**, three optional switches apply to this device
+and account:
+
+- **Desktop media controls (MPRIS)** lets Omarchy and other session-bus apps
+  play, pause, seek and stop the current solo video. Apps can see timing,
+  playback state, speed and volume. The title is always **Finarchy**. No artwork,
+  server address or account details are shared. Media key routing depends on
+  the desktop and other active players. Requires `python-gobject` on Arch.
+- **Keep screen awake during playback** requests idle inhibition for the
+  video window on Wayland. Pause or stop to release it. Your compositor
+  decides how to handle hidden windows.
+- **Hide titles and account details in the bar** replaces the title, server
+  and username with **Finarchy** in the bar. Progress remains visible.
+
+These settings default to off. No keybindings or system idle settings change.
+
 The application's plugin/launcher identity remains Finarchy. It returns to the main library home screen from details, folder browsing,
 profile, dashboard, Users, Libraries, Plugins, and Scheduled tasks, clearing the old navigation stack and
 refreshing home data read-only. Server artwork has no rectangular hover/focus
@@ -530,6 +642,19 @@ administrator permissions before loading and
 again before returning data. Failed refreshes clear old data; Back, close, sign-out,
 and route/account changes invalidate pending replies. Tokens, connection endpoints,
 server filesystem paths, and detailed activity/error payloads are not exposed.
+
+**Playback snapshot** counts all reported sessions. Playing totals separate
+Direct Play, Direct Stream, transcoding and unknown methods. Paused sessions
+have their own count. **Transcoding** filters the first 100 device cards to
+active transcodes. Each card shows available audio and video conversion
+details and recognized reasons. Output bitrate sums only reported values;
+it cannot measure actual network traffic or CPU load.
+
+**Issues only** shows warnings and errors among the latest 20 activity
+entries. Check the snapshot time and refresh before planning maintenance,
+since scan status can change independently of playback. Restart and scan
+advice never starts a task or restarts Jellyfin.
+
 **Scan all libraries** is a single-click action that immediately sends one
 full-library scan request; there is no confirmation dialog or automatic retry.
 Jellyfin processes scans asynchronously. While the Dashboard is open for an active
@@ -560,12 +685,17 @@ normal users too; Dashboard remains administrator-only.
 
 ### Finarchy-only settings
 
-- **Display:** Small/Normal/Large poster sizing and release-year/episode-label visibility.
+- **Display:** poster size, release-year/episode labels, cinematic page transitions
+  and muted local trailer autoplay. The welcome panel uses your display name
+  while the initial library loads and adds no startup delay.
 - **Home:** show/hide My libraries, Continue watching and Recently added; optionally
   place Continue watching first. Next Up is independent of those visibility settings.
   Hiding every section while Next Up is empty shows a recovery hint. Live TV
   remains excluded from Recently Added regardless of these switches.
-- **Playback:** starting volume (0–100%), Fit/Fill video framing, and device/account-local
+- **Playback:** **Seek and chapter thumbnails** controls timeline image requests.
+  **Ambient video lighting** adds a narrow frame sampled from the playing video,
+  reducing the video area slightly. It requires GPU rendering and turns off in PiP.
+  Other options include starting volume (0–100%), Fit/Fill video framing and device/account-local
   next-episode autoplay (on by default; saved opt-out is respected). Fill crops edges;
   the starting level applies when a movie or episode has no saved volume.
   Setting a volume, including zero, saves it for that title. During playback, click the speaker

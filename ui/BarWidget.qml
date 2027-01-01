@@ -32,6 +32,20 @@ BarWidget {
 
   readonly property var trayMenu: contextMenu
   readonly property var trayMenuItems: menuItems
+  readonly property bool solo: !!service?.playing && !service.playing.together && !service.backendActionPending
+  readonly property bool privateBar:service?.clientSettings?.privateBar===true
+  readonly property var status:service?.playing && service.desktopStatus?.session===service.playing.playSessionId
+    ? service.desktopStatus || null : null
+  function clock(ms) {
+    const seconds=Math.floor(ms/1000)
+    return Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0")
+  }
+  readonly property string progress:status ? (status.paused?qsTr("Paused"):qsTr("Playing"))+" · "+
+    clock(status.position)+(status.duration>0?" / "+clock(status.duration):"")+(status.speed!==1?" · "+status.speed+"×":"") : ""
+  function control(action) {
+    contextMenu.close()
+    if (solo && typeof service.desktopControl==="function") service.desktopControl(action)
+  }
   function trayAction(action) {
     if (!["reload", "restart", "exit"].includes(action)) return
     contextMenu.close()
@@ -45,7 +59,7 @@ BarWidget {
     objectName: "finarchyTrayMenu"
     anchorItem: button
     bar: root.bar
-    focusTarget: reloadAction.enabled ? reloadAction : restartAction
+    focusTarget: root.solo ? pauseAction : reloadAction.enabled ? reloadAction : restartAction
     contentWidth: Style.space(205)
     contentHeight: fittedContentHeight(menuItems.implicitHeight)
     Column {
@@ -79,7 +93,70 @@ BarWidget {
         enabled: !root.service || (!root.service.backendStopped && !root.service.backendActionPending)
         tooltipText: qsTr("Close Finarchy and stop its background helper")
         KeyNavigation.up: restartAction
+        KeyNavigation.down: root.solo ? pauseAction : null
         onClicked: root.trayAction("exit")
+      }
+      Button {
+        id: pauseAction
+        objectName: "finarchyTrayPause"
+        visible: root.solo
+        width:parent.width; text:root.status ? (root.status.paused?qsTr("Resume"):qsTr("Pause")) : qsTr("Play / pause"); leftAlign:true; focusable:true
+        KeyNavigation.up:exitAction
+        KeyNavigation.down:muteAction
+        onClicked:root.control("pause")
+      }
+      Button {
+        id: muteAction
+        objectName: "finarchyTrayMute"
+        visible: root.solo
+        width:parent.width; text:qsTr("Mute / unmute"); leftAlign:true; focusable:true
+        KeyNavigation.up:pauseAction
+        KeyNavigation.down:pipAction
+        onClicked:root.control("mute")
+      }
+      Button {
+        id: pipAction
+        objectName: "finarchyTrayPip"
+        visible: root.solo
+        width:parent.width; text:qsTr("Toggle mini player"); leftAlign:true; focusable:true
+        KeyNavigation.up:muteAction
+        KeyNavigation.down:backAction.visible ? backAction : null
+        onClicked:root.control("pip")
+      }
+      Button {
+        id:backAction
+        objectName:"finarchyTrayBack"
+        visible:root.solo && !!root.status?.seekable
+        width:parent.width; text:qsTr("Back %1 s").arg(root.service?.clientSettings?.seekBack || 15)
+        leftAlign:true; focusable:true
+        KeyNavigation.up:pipAction; KeyNavigation.down:forwardAction
+        onClicked:root.control("back")
+      }
+      Button {
+        id:forwardAction
+        objectName:"finarchyTrayForward"
+        visible:backAction.visible
+        width:parent.width; text:qsTr("Forward %1 s").arg(root.service?.clientSettings?.seekForward || 15)
+        leftAlign:true; focusable:true
+        KeyNavigation.up:backAction
+        onClicked:root.control("forward")
+      }
+      Column {
+        visible:!!root.status
+        width:parent.width; spacing:Style.space(4)
+        DetailText {
+          width:parent.width; maximumLineCount:1; elide:Text.ElideRight
+          text:root.privateBar ? "Finarchy" : root.service?.playing?.title || "Finarchy"
+          font.bold:true
+        }
+        DetailText {width:parent.width; text:root.progress}
+        Rectangle {
+          width:parent.width; height:Style.space(3); color:Commons.Color.settings.surface
+          Rectangle {
+            height:parent.height; color:Commons.Color.accent
+            width:parent.width*(root.status?.duration>0 ? Math.min(1,root.status.position/root.status.duration) : 0)
+          }
+        }
       }
     }
   }
@@ -99,7 +176,8 @@ BarWidget {
       if (root.service.backendStopped) return qsTr("Finarchy — stopped")
       if (!root.service.ready) return "Finarchy — starting"
       if (!root.service.configured) return "Finarchy — sign in to your server"
-      if (root.service.playing) return root.safeTooltip("Playing: " + root.service.playing.title)
+      if (root.service.playing) return root.safeTooltip((root.privateBar?"Finarchy":root.service.playing.title || "Finarchy")+" — "+(root.progress || qsTr("Opening…")))
+      if (root.privateBar) return "Finarchy"
       return root.safeTooltip(root.serverName + " — " + (root.service.userName || "Jellyfin"))
     }
 
@@ -127,6 +205,7 @@ BarWidget {
 
     onPressed: function (buttonCode) {
       if (buttonCode === Qt.RightButton) contextMenu.open = !contextMenu.open
+      else if (buttonCode === Qt.MiddleButton && root.solo) root.control("pause")
       else if (buttonCode === Qt.LeftButton) { contextMenu.close();root.openWindow() }
     }
   }

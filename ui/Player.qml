@@ -10,18 +10,26 @@ Rectangle {
   objectName: "finarchyPlayer"
   required property var service
   property bool fullscreen: false
+  property bool compact: false
+  property bool canPin: false
+  signal pipRequested()
+  readonly property bool paused: pausePriming || media.playbackState !== MediaPlayer.PlayingState
+  readonly property bool muted: userMuted
+  readonly property bool chaptersOpen:timeline.browsing
+  readonly property bool immersive: fullscreen || compact
+  readonly property real captionInset: immersive && controlsShown ? (compact ? Style.space(48) : controls.height) : 0
   signal fullscreenRequested()
   property bool controlsAwake: true
   property point lastPointerPosition: Qt.point(-1, -1)
-  readonly property bool controlsShown: !fullscreen || controlsAwake
+  readonly property bool controlsShown: !immersive || controlsAwake || (compact && paused)
   readonly property real hudOpacity: controlsShown ? 1 : 0
   function revealControls() {
     controlsAwake = true
-    if (fullscreen) controlsIdle.restart()
+    if (immersive) controlsIdle.restart()
     else controlsIdle.stop()
   }
   function hideControls() {
-    if (!fullscreen || toolsPopup.visible) return
+    if (!immersive || toolsPopup.visible || timeline.browsing) return
     controlsAwake = false
     subtitleSelector.popup.close()
     audioSelector.popup.close()
@@ -37,22 +45,25 @@ Rectangle {
     revealControls()
   }
   onFullscreenChanged: revealControls()
+  onCompactChanged: revealControls()
   Timer { id: controlsIdle; objectName: "finarchyControlsIdle"; interval: 3000; onTriggered: root.hideControls() }
   HoverHandler {
     id: activityHover
     objectName: "finarchyPlayerActivity"
-    enabled: root.fullscreen
+    enabled: root.immersive
     cursorShape: root.controlsShown ? Qt.ArrowCursor : Qt.BlankCursor
     onPointChanged: root.pointerActivity(point.scenePosition)
   }
   Keys.onPressed: event => {
     root.revealControls()
+    if (!toolsPopup.visible && !timeline.browsing && transport.shortcut(event)) { event.accepted=true; return }
     event.accepted = event.key === Qt.Key_S && event.modifiers === Qt.NoModifier && !!root.skippableMarker
     if (event.accepted && !event.isAutoRepeat) root.skipSegment()
   }
 
   function escapePlayback() {
-    if (fullscreen) fullscreenRequested()
+    if (compact) pipRequested()
+    else if (fullscreen) fullscreenRequested()
     else service.stop()
   }
 
@@ -158,6 +169,7 @@ Rectangle {
   readonly property string captionText: captionAt(media.position - tools.delayMs)
   readonly property alias playbackTools: tools
   readonly property alias playbackPopup: toolsPopup
+  readonly property alias sessionControls: transport
   Controls.Popup {
     id: toolsPopup
     anchors.centerIn: parent
@@ -176,6 +188,19 @@ Rectangle {
         width:toolsPopup.availableWidth
         spacing:Style.space(12)
         Button {text:qsTr("Done");bordered:true;onClicked:toolsPopup.close()}
+        SessionControls {
+          id:transport
+          width:parent.width
+          session:root.session
+          ready:root.hasPlayed && root.resumeApplied && !root.pausePriming && !root.ending && !root.reconnecting && !root.stopping
+          seekable:media.seekable
+          positionMs:media.position
+          durationMs:root.durationMs
+          speed:media.playbackRate
+          onChangeSpeed:value=>{media.playbackRate=value; root.report("progress")}
+          onJump:ms=>root.applySeek(ms)
+          onPauseDue:if(!root.paused)root.togglePause()
+        }
         SubtitleSelector {
           id: primaryTrack
           objectName: "playbackPrimaryTrack"
@@ -210,7 +235,7 @@ Rectangle {
       durationMs: Math.round(durationMs), paused: media.playbackState !== MediaPlayer.PlayingState,
       muted: audio.muted || audio.volume === 0, userMuted: root.userMuted,
       volume: Math.round(audio.volume*100), restoreVolume: Math.round(root.rememberedVolume*100),
-      canSeek: media.seekable, subtitleIndex: selectedSubtitle, audioIndex: selectedAudio}
+      playbackRate:media.playbackRate, canSeek: media.seekable, subtitleIndex: selectedSubtitle, audioIndex: selectedAudio}
   }
   function volumeChangedByUser() {
     root.revealControls()
@@ -399,6 +424,7 @@ Rectangle {
     if(reconnecting || !media.seekable || durationMs<=0)return
     var target = Math.max(0,Math.min(durationMs,position))
     if (room) { groupPlayback.requestSeek(target); return }
+    transport.manualSeek()
     applySeek(target)
   }
   function applySeek(target) {
@@ -586,6 +612,7 @@ Rectangle {
     onPositionChanged: {
       if(playbackState !== MediaPlayer.StoppedState)root.lastPosition=media.position
       root.observeDirectPosition(media.position)
+      if (playbackState===MediaPlayer.PlayingState && transport.observe(media.position)) return
       var skip=tools.skipTarget(media.position,root.durationMs,root.hasPlayed && root.resumeApplied
         && root.wantsPlayback && media.seekable && playbackState===MediaPlayer.PlayingState
         && !root.pausePriming && !root.ending && !root.reconnecting && !root.stopping && root.directSeekTarget<0)
@@ -624,10 +651,16 @@ Rectangle {
       font.family: Style.fontFamily
     }
   }
+  AmbientFrame {
+    id:ambient
+    anchors { left:parent.left; right:parent.right; top:parent.top; bottom:root.immersive?parent.bottom:controls.top }
+    video:video
+    requested:root.preferences.ambientLight===true && !root.compact
+  }
   VideoOutput {
     id: video
     objectName: "finarchyVideoOutput"
-    anchors { left: parent.left; right: parent.right; top: parent.top; bottom: root.fullscreen?parent.bottom:controls.top }
+    anchors { fill:ambient; margins:ambient.inset }
     fillMode: root.preferences.videoFit === "Fill" ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
     MouseArea {
       anchors.fill: parent
@@ -673,6 +706,7 @@ Rectangle {
   }
   Controls.ToolButton {
     id:backOverlay
+    visible: !root.compact
     objectName:"finarchyPlayerBackButton"
     anchors{left:video.left;top:video.top;margins:Style.space(16)}
     width:Style.space(44);height:Style.space(40);z:10
@@ -690,6 +724,7 @@ Rectangle {
   }
   Controls.ToolButton {
     id:fullscreenOverlay
+    visible: !root.compact
     objectName:"finarchyFullscreenButton"
     hoverEnabled: true
     anchors{right:video.right;bottom:video.bottom;margins:Style.space(16)}
@@ -717,12 +752,12 @@ Rectangle {
     tools: root.playbackTools
     positionMs: media.position
     primaryAtTop: root.preferences.subtitlePosition === "Top" && media.activeSubtitleTrack < 0
-    bottomInset: (root.fullscreen && root.controlsShown ? controls.height : 0) + root.nextUpInset
+    bottomInset: root.captionInset + root.nextUpInset
   }
   Rectangle {
     objectName: "finarchySubtitleBackground"
     anchors.horizontalCenter: video.horizontalCenter
-    y: root.preferences.subtitlePosition === "Top" ? Style.space(24) : Math.max(Style.space(12),video.height-height-Style.space(24)-(root.fullscreen&&root.controlsShown?controls.height:0)-root.nextUpInset)
+    y: root.preferences.subtitlePosition === "Top" ? Style.space(24) : Math.max(Style.space(12),video.height-height-Style.space(24)-root.captionInset-root.nextUpInset)
     width: Math.min(video.width - Style.space(32), subtitleText.implicitWidth + Style.space(24))
     height: subtitleText.implicitHeight + Style.space(12)
     visible: root.captionText !== ""
@@ -765,6 +800,7 @@ Rectangle {
   }
   Column {
     id: controls
+    visible: !root.compact
     objectName:"finarchyPlayerControls"
     opacity:root.hudOpacity;enabled:root.controlsShown
     z:5
@@ -773,7 +809,7 @@ Rectangle {
     spacing: Style.space(8)
     Text {
       width: parent.width
-      text: root.session ? root.session.title : ""
+      text: transport.status + (root.session?.title || "")
       textFormat: Text.PlainText
       color: "white"
       font.family: Style.fontFamily
@@ -790,6 +826,14 @@ Rectangle {
       value: root.reconnecting ? root.reconnectSample.positionMs : media.position
       enabled: media.seekable && !root.reconnecting
       onMoved: root.seek(value)
+      SeekTimeline {
+        id:timeline
+        slider:seekSlider; session:root.session
+        showing:root.controlsShown && !root.compact
+        thumbnails:root.preferences.seekPreviews!==false
+        onJump:ms=>root.seek(ms)
+        onDismissed:{ root.forceActiveFocus();root.revealControls() }
+      }
     }
     Flow {
       width: parent.width
@@ -839,7 +883,7 @@ Rectangle {
       Text {
         objectName:"finarchyPlaybackTime"
         text: {
-          var finish=root.finishTime(root.wallClock,media.position,root.durationMs,media.playbackRate)
+          var finish=transport.looping ? "" : root.finishTime(root.wallClock,media.position,root.durationMs,media.playbackRate)
           return root.clock(root.reconnecting ? root.reconnectSample.positionMs : media.position)+" - "+root.clock(root.durationMs)
             +(finish ? " · "+qsTr("Ends at %1").arg(finish) : "")
         }
@@ -899,6 +943,21 @@ Rectangle {
         enabled:root.controlsShown && !root.reconnecting
         onQualityChosen:value=>{root.revealControls();if(value!==quality)root.service.changePlaybackOptions(value,root.selectedAudio,root.sample())}
         Keys.onPressed:event=>{root.revealControls();event.accepted=false}
+      }
+      Button {
+        objectName:"finarchyChapters"
+        visible:timeline.chapters.length>0
+        enabled:seekSlider.enabled
+        bordered:true; text:qsTr("Chapters")
+        onClicked:timeline.browse()
+      }
+      Button {
+        objectName:"finarchyPipButton"
+        visible:root.canPin
+        text:qsTr("PiP")
+        tooltipText:qsTr("Picture-in-picture (Ctrl+P)")
+        bordered:true
+        onClicked:root.pipRequested()
       }
       Button {
         id: optionsButton

@@ -355,6 +355,32 @@ fn get_json(
     allowed_http_address: Option<&str>,
     allow_expired: bool,
 ) -> Result<Option<Value>, String> {
+    bounded_json(url, token, allowed_http_address, allow_expired, 256 * 1024)
+}
+
+// Movie lists with full cast metadata need more room than identity reads.
+pub(crate) fn media_list(state: &State, query: &str) -> Result<Value, String> {
+    let url = format!(
+        "{}/Users/{}/Items?{query}",
+        state.config.server, state.config.user_id
+    );
+    bounded_json(
+        &url,
+        state.token.as_deref(),
+        state.config.allowed_http_address(),
+        false,
+        4 * 1024 * 1024,
+    )?
+    .ok_or_else(|| "Media list unavailable.".into())
+}
+
+fn bounded_json(
+    url: &str,
+    token: Option<&str>,
+    allowed_http_address: Option<&str>,
+    allow_expired: bool,
+    limit: usize,
+) -> Result<Option<Value>, String> {
     // Do not forward authentication across HTTP redirects.
     if token.is_some() {
         require_credential_transport(url, allowed_http_address)?;
@@ -385,10 +411,10 @@ fn get_json(
     let mut text = String::new();
     response
         .into_reader()
-        .take(256 * 1024 + 1)
+        .take(limit as u64 + 1)
         .read_to_string(&mut text)
         .map_err(|_| "Could not read the server response.")?;
-    if text.len() > 256 * 1024 {
+    if text.len() > limit {
         return Err("The server response was too large.".into());
     }
     serde_json::from_str(&text)

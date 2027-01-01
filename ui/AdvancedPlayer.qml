@@ -9,7 +9,17 @@ Item {
   objectName: "finarchyAdvancedPlayer"
   required property var service
   property bool fullscreen: false
+  property bool compact: false
+  property bool canPin: false
+  signal pipRequested()
+  readonly property bool paused: !!state.pause
+  readonly property bool muted: !!state.mute
+  readonly property bool chaptersOpen:timeline.browsing
+  function togglePause() { if (ready) { send(["cycle","pause"]); reveal() } }
+  function toggleMute() { if (ready) { send(["cycle","mute"]); reveal() } }
+  onCompactChanged: reveal()
   readonly property alias settingsPopup: settings
+  readonly property alias sessionControls: timing
   function updateDisplay() {
     if (!launched || !surface.item) return
     var rate = surface.item.refreshRate()
@@ -28,8 +38,8 @@ Item {
   onHeightChanged:positionCaptions()
   signal fullscreenRequested()
   property bool awake: true
-  readonly property bool controlsShown: awake || !ready || !!state.pause || settings.opened || hudHover.hovered
-  readonly property real transportHeight: transport.height
+  readonly property bool controlsShown: awake || !ready || !!state.pause || settings.opened || hudHover.hovered || timeline.browsing
+  readonly property real transportHeight: compact ? Style.space(48) : transport.height
   property bool initialized: false
   property bool launched: false
   property bool unavailable: false
@@ -84,7 +94,7 @@ Item {
     }
     set("sub-scale", tools.captionSize / 24)
     set("sub-delay", tools.delayMs / 1000)
-    var properties = ["pause","volume","mute","aid","sid","seekable","duration","time-pos",
+    var properties = ["pause","volume","mute","aid","sid","seekable","duration","time-pos","speed",
                       "hwdec-current","container-fps","display-fps","display-sync-active",
                       "video-params/gamma","video-target-params/gamma","sub-delay","af",
                       "interpolation","hwdec","tone-mapping","video-sync-max-video-change",
@@ -96,7 +106,7 @@ Item {
     return {playSessionId:session.playSessionId, positionMs:position, durationMs:duration,
             paused:!!state.pause, muted:!!state.mute || !state.volume, userMuted:!!state.mute,
             volume:Math.round(state.volume || 0), restoreVolume:Math.round(state.volume || 0),
-            canSeek:!!state.seekable, subtitleIndex:subtitle, audioIndex:audio}
+            playbackRate:state.speed || 1, canSeek:!!state.seekable, subtitleIndex:subtitle, audioIndex:audio}
   }
   function report(action) {
     if (ready && !stopping && session.reportProgress) service.reportPlayback(action, sample())
@@ -119,6 +129,7 @@ Item {
     if (msg.event === "property-change" && msg.data !== undefined && msg.data !== null) {
       state = Object.assign({}, state, {[msg.name]:msg.data})
       if (msg.name === "time-pos" && ready && state.seekable && !state.pause && !state.seeking && !state["paused-for-cache"]) {
+        if (timing.observe(position)) return
         var target = tools.skipTarget(position, duration, true)
         if (target >= 0) send(["seek",target/1000,"absolute+exact"])
       }
@@ -126,7 +137,7 @@ Item {
         addedTrack = msg.data
         externalPending = false
       }
-      if (["pause","aid","sid","volume","mute"].includes(msg.name) && ready) changed.restart()
+      if (["pause","aid","sid","volume","mute","speed"].includes(msg.name) && ready) changed.restart()
     }
     if (msg.event === "playback-restart") {
       // Fetch an actual post-seek timestamp before starting Jellyfin reporting.
@@ -179,9 +190,16 @@ Item {
   }
   Component.onCompleted: { forceActiveFocus(); Qt.callLater(launch) }
   Rectangle { anchors.fill: parent; color:"black" }
+  AmbientFrame {
+    id:ambient
+    anchors.fill:parent
+    video:surface
+    requested:root.prefs.ambientLight===true && !root.compact
+  }
   Loader {
     id: surface
     anchors.fill: parent
+    anchors.margins:ambient.inset
     // Load through the real file URL: Quickshell's virtual qs: imports
     // cannot resolve a local native Qt plugin.
     source: "file://" + root.service.pluginDir + "/ui/MpvSurface.qml"
@@ -229,10 +247,15 @@ Item {
     set("af", gains.some(g => g !== 0) ? filters.join(",") : "")
   }
   function reveal() { awake=true; hide.restart() }
-  function seek(seconds) { if (state.seekable) send(["seek",seconds,"relative"]) }
+  function seek(seconds,mode) {
+    if (!state.seekable) return
+    timing.manualSeek()
+    send(["seek",seconds,mode || "relative"])
+  }
   Timer { id:hide; interval:2600; running:true; onTriggered:root.awake=false }
   Keys.onPressed: event => {
     if (settings.visible) return
+    if (!timeline.browsing && timing.shortcut(event)) { event.accepted=true; root.reveal(); return }
     switch(event.key) {
     case Qt.Key_Space: root.send(["cycle","pause"]); break
     case Qt.Key_Left: root.seek(-(prefs.seekBack || 15)); break
@@ -264,7 +287,7 @@ Item {
     tools: captionTools
     positionMs: root.position
     primaryAtTop: root.prefs.subtitlePosition === "Top"
-    bottomInset: transport.visible ? transport.height : 0
+    bottomInset: root.controlsShown ? root.transportHeight : 0
   }
   readonly property alias captionTools: tools
   Rectangle {
@@ -273,7 +296,7 @@ Item {
     height:bar.height+Style.space(24)
     color:Qt.alpha(Commons.Color.background,0.93)
     opacity:root.controlsShown ? 1 : 0
-    visible:opacity>0
+    visible:!root.compact && opacity>0
     Behavior on opacity { NumberAnimation { duration:Style.duration(140) } }
     HoverHandler {id:hudHover}
     Column {
@@ -281,18 +304,27 @@ Item {
       anchors.centerIn:parent
       width:parent.width-Style.space(24)
       spacing:Style.space(4)
-      DetailText {width:parent.width; maximumLineCount:1; elide:Text.ElideRight; text:root.warning || root.session?.title || ""}
+      DetailText {width:parent.width; maximumLineCount:1; elide:Text.ElideRight; text:root.warning || timing.status+(root.session?.title || "")}
       Row {
         width:parent.width; spacing:Style.space(8)
         DetailText {id:elapsed; anchors.verticalCenter:parent.verticalCenter; text:root.timestamp(root.position).slice(0,8)}
         Controls.Slider {
+          id:seekSlider
           width:Math.max(1,parent.width-elapsed.width-total.width-parent.spacing*2)
           enabled:root.ready && !!root.state.seekable
           to:Math.max(1,root.duration)
           value:root.position
           live:false
-          onMoved:if(!pressed)root.send(["seek",value/1000,"absolute"])
-          onPressedChanged:if(!pressed)root.send(["seek",valueAt(position)/1000,"absolute"])
+          onMoved:if(!pressed)root.seek(value/1000,"absolute")
+          onPressedChanged:if(!pressed)root.seek(valueAt(position)/1000,"absolute")
+          SeekTimeline {
+            id:timeline
+            slider:seekSlider; session:root.session
+            showing:root.controlsShown && !root.compact
+            thumbnails:root.prefs.seekPreviews!==false
+            onJump:ms=>root.seek(ms/1000,"absolute+exact")
+            onDismissed:{root.forceActiveFocus();root.reveal()}
+          }
         }
         DetailText {id:total; anchors.verticalCenter:parent.verticalCenter; text:root.timestamp(root.duration).slice(0,8)}
       }
@@ -304,6 +336,8 @@ Item {
         Button { bordered:true; text:root.state.mute ? qsTr("Unmute") : qsTr("Mute"); onClicked:root.send(["cycle","mute"]) }
         Controls.Slider { visible:bar.width>Style.space(620); width:Style.space(126); to:100; value:root.state.volume || 0; onMoved:root.changeVolume(value) }
         Button { objectName:"advancedSettings"; bordered:true; text:qsTr("Settings"); enabled:root.ready; onClicked:settings.open() }
+        Button { objectName:"finarchyChapters"; visible:timeline.chapters.length>0; enabled:seekSlider.enabled; text:qsTr("Chapters"); bordered:true; onClicked:timeline.browse() }
+        Button { objectName:"advancedPip"; visible:root.canPin; bordered:true; text:qsTr("PiP"); tooltipText:qsTr("Picture-in-picture (Ctrl+P)"); enabled:root.ready; onClicked:root.pipRequested() }
         Button { objectName:"advancedFullscreen"; bordered:true; text:root.fullscreen ? qsTr("Exit fullscreen") : qsTr("Fullscreen"); enabled:root.ready; onClicked:root.fullscreenRequested() }
       }
     }
@@ -328,6 +362,19 @@ Item {
       width: settings.availableWidth
       spacing: Style.space(12)
       Button {text:qsTr("Done");bordered:true;onClicked:settings.close()}
+      SessionControls {
+        id:timing
+        width:parent.width
+        session:root.session
+        ready:root.ready && !root.stopping
+        seekable:!!root.state.seekable
+        positionMs:root.position
+        durationMs:root.duration
+        speed:root.state.speed || 1
+        onChangeSpeed:value=>root.set("speed",value)
+        onJump:ms=>root.send(["seek",ms/1000,"absolute+exact"])
+        onPauseDue:if(!root.paused)root.set("pause",true)
+      }
       DetailText {
         width: parent.width
         color: Commons.Color.accent

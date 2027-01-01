@@ -40,7 +40,7 @@ ShellRoot {
   Timer {
     interval:100; running:true;repeat:true
     onTriggered:{
-      if(++test.ticks>60){console.error("ERROR: cinema deadline at step "+test.step);Qt.quit();return}
+      if(++test.ticks>110){console.error("ERROR: cinema deadline at step "+test.step);Qt.quit();return}
       if(test.step===0){
         if(!test.last("relatedTitles"))return
         test.verify(test.find(page,"finarchyDetailBanner").width===window.width,"full-width detail backdrop")
@@ -89,11 +89,30 @@ ShellRoot {
         fixture.detail={id:"ddd",type:"Season",isFolder:true,children:rows}
         window.width=480
         test.step++
-      }else{
+      }else if(test.step===4){
         var grid=test.find(page,"finarchyEpisodeGrid")
         test.verify(grid.visible && grid.entries.length===13 && grid.columns>=1,"narrow season grid")
         grid.pageIndex=1
         test.verify(test.find(grid,"finarchyMediaCard").entry.name==="Journey 13","last episode is reachable")
+        window.width=880
+        fixture.clientSettings={trailerAutoplay:true}
+        fixture.inspect(test.movie)
+        test.last("details").callback(test.movie,"")
+        test.verify(fixture.trailerCandidate==="abc" && !fixture.automaticPreview,"opt-in waits for a fresh movie and dwell")
+        test.step++
+      }else if(test.step===5){
+        if(!fixture.automaticPreview || !fixture.previewLoading)return
+        test.verify(test.last("preview").params.itemId==="abc","automatic preview requests only the current local trailer")
+        fixture.previewLoading=false
+        fixture.previewUrl="file://"+test.dir+"/sample.mp4"
+        test.step++
+      }else{
+        const view=test.find(page,"finarchyMutedTrailer")
+        const player=view?.data.find(x=>x.objectName==="mutedTrailerMedia")
+        if(!player || player.position<200)return
+        test.verify(player.audioOutput.muted && player.audioOutput.volume===0 && !fixture.playing && !test.last("playback"),"automatic preview is silent and separate from watch history")
+        test.find(page,"stopAutomaticTrailer").clicked()
+        test.verify(!fixture.previewUrl && !fixture.automaticPreview && !fixture.trailerCandidate,"stopped preview does not restart")
         console.log("CINEMA_DONE")
         Qt.quit()
       }

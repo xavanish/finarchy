@@ -45,7 +45,7 @@ fn administrator(state: &State) -> Result<Value, String> {
         return Err("Not signed in.".into());
     }
     let actor = request(state, "GET", "/Users/Me", None)?;
-    if actor["Policy"]["IsAdministrator"] != true || actor["Policy"]["IsDisabled"] == true {
+    if !crate::account::active_administrator(state, &actor) {
         return Err("Users management requires an active administrator.".into());
     }
     if !actor["Id"].as_str().is_some_and(policy::guid) {

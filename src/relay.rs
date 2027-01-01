@@ -416,7 +416,11 @@ impl Relay {
             });
         }
         let (signature, tail) = path.strip_prefix('/')?.split_once('/')?;
-        if signature.len() != 64 || !signature.is_ascii() || !tail.starts_with("Items/") {
+        let artwork = tail.starts_with("Items/")
+            || (tail.starts_with("Videos/")
+                && tail.contains("/Trickplay/")
+                && tail.contains(".jpg?mediaSourceId="));
+        if signature.len() != 64 || !signature.is_ascii() || !artwork {
             return None;
         }
         let mut tag = [0; 32];

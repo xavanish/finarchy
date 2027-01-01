@@ -31,12 +31,15 @@ fn present(state: &State, rows: &[Value], unwatched: bool) -> Vec<Value> {
 }
 const DAY: i64 = 86_400;
 fn now() -> i64 {
-    chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).timestamp()
+    time::OffsetDateTime::now_utc().unix_timestamp()
 }
 pub fn timestamp(value: &Value) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(value.as_str()?)
-        .ok()
-        .map(|d| d.timestamp())
+    time::OffsetDateTime::parse(
+        value.as_str()?,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .ok()
+    .map(|d| d.unix_timestamp())
 }
 pub fn new_episode(item: &Value) -> bool {
     let today = now();
@@ -67,9 +70,10 @@ pub fn home(state: &State) -> Result<Value, String> {
     let mut result = json!({"recommended":[],"because":[],"becauseTitle":"","favorites":[],"unwatched":[],"released":[],"rediscover":[],"errors":{}});
     let today = now();
     let date = |t| {
-        chrono::DateTime::from_timestamp(t, 0)
+        time::OffsetDateTime::from_unix_timestamp(t)
             .unwrap()
-            .format("%Y-%m-%dT%H:%M:%SZ")
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap()
     };
     let releases=format!("&IncludeItemTypes=Movie,Series&SortBy=PremiereDate&SortOrder=Descending&MinPremiereDate={}&MaxPremiereDate={}",date(today-90*DAY),date(today));
     let queries = [

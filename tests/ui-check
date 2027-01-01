@@ -27,7 +27,10 @@ PY
 trap cleanup EXIT
 # The libmpv surface needs a real GL scene graph, even in an offscreen test.
 # Give it a private Wayland socket and a headless output, never the desktop.
-if [[ "${FINARCHY_TEST_SCENARIO:-}" == advanced && "${FINARCHY_TEST_PLATFORM:-offscreen}" == offscreen ]]; then
+if [[ "${FINARCHY_TEST_PLATFORM:-offscreen}" == offscreen &&
+      ( "${FINARCHY_TEST_SCENARIO:-}" == advanced ||
+        ( "${FINARCHY_TEST_SCENARIO:-}" == pip && "${FINARCHY_TEST_PIP_MPV:-}" == 1 ) ||
+        ( "${FINARCHY_TEST_SCENARIO:-}" == desktop && "${FINARCHY_TEST_DESKTOP_MPV:-}" == 1 ) ) ]]; then
   runtime=$(mktemp -d "$WORK/runtime-XXXXXX")
   unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE SWAYSOCK
   export XDG_RUNTIME_DIR="$runtime" LIBGL_ALWAYS_SOFTWARE=1
@@ -58,7 +61,11 @@ fi
 # Optional source override permits a negative-control run against an old snapshot.
 ln -sfn "${FINARCHY_TEST_UI_ROOT:-$ROOT/ui}" "$WORK/ui"
 SCENARIO="${FINARCHY_TEST_SCENARIO:-ui}"
-case "$SCENARIO" in cinema|offline|together|requests|unified-search|advanced|ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization|home-paging|spotlight|episode-navigation|subtitle-memory) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
+case "$SCENARIO" in trip|viewing|desktop|pip|cinema|offline|together|requests|unified-search|advanced|ui|fullscreen|streaming|theme|branding|dashboard-scan|poster-indicators|home-personalization|home-paging|spotlight|episode-navigation|subtitle-memory) ;; *) echo "Unknown UI test scenario: $SCENARIO" >&2; exit 1;; esac
+if [[ "$SCENARIO" == desktop ]]; then
+  ln -sfn "$ROOT/scripts" "$WORK/scripts"
+  cp "$ROOT/tests/desktop.py" "$WORK/desktop.py"
+fi
 if [[ "$SCENARIO" == offline ]]; then
   export FINARCHY_TEST_BIN="${FINARCHY_TEST_BIN:-$ROOT/target/release/finarchy}"
   export FINARCHY_BIN="$WORK/backend"
@@ -135,12 +142,33 @@ export QT_QPA_PLATFORM="${FINARCHY_TEST_PLATFORM:-offscreen}"
 if [[ "$QT_QPA_PLATFORM" == offscreen ]]; then export QT_QUICK_BACKEND=software; fi
 # Snapshot immediately before opening a native test window; restore only if it
 # still exists. Never replace/close the user's application to give tests focus.
-if [[ "$QT_QPA_PLATFORM" == wayland && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+if [[ "$SCENARIO" != desktop && "$SCENARIO" != viewing && "$SCENARIO" != trip && "$QT_QPA_PLATFORM" == wayland && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
   hyprctl activewindow -j > "$WORK/focus-before.private.json"
   restore_focus=true
 fi
 # Keep the original 35-second deadline: readiness is not a longer blind sleep.
-timeout 35 quickshell --no-color -p "$WORK/shell.qml" 2>&1 | tee "$WORK/ui.log"
+if [[ "$SCENARIO" == desktop ]]; then
+  # Private bus with no desktop service activation.
+  cat > "$WORK/bus.conf" <<'XML'
+<busconfig>
+  <type>session</type><listen>unix:tmpdir=/tmp</listen>
+  <policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+</busconfig>
+XML
+  timeout 35 dbus-run-session --config-file="$WORK/bus.conf" -- env FINARCHY_ISOLATED_BUS=1 quickshell --no-color -p "$WORK/shell.qml" 2>&1 | tee "$WORK/ui.log"
+  grep -q 'DESKTOP_DONE' "$WORK/ui.log"
+else
+  timeout 35 quickshell --no-color -p "$WORK/shell.qml" 2>&1 | tee "$WORK/ui.log"
+fi
+if [[ "$SCENARIO" == pip ]]; then
+  grep -q 'PIP_DONE' "$WORK/ui.log"
+  if [[ "$QT_QPA_PLATFORM" == wayland && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    ffmpeg -loglevel error -i "$WORK/ambient.png" -vf 'crop=32:32' -pix_fmt rgba -f rawvideo - |
+      python3 -c 'import sys; p=sys.stdin.buffer.read(); assert len(p)==4096 and min(p[2::4])>90 and max(p[0::4])<40 and min(p[3::4])>60'
+  fi
+fi
+if [[ "$SCENARIO" == viewing ]]; then grep -q 'VIEWING_DONE' "$WORK/ui.log"; fi
+if [[ "$SCENARIO" == trip ]]; then grep -q 'TRIP_DONE' "$WORK/ui.log"; fi
 if [[ "$SCENARIO" == unified-search ]]; then grep -q 'UNIFIED_SEARCH_DONE' "$WORK/ui.log"; fi
 if [[ "$SCENARIO" == cinema ]]; then grep -q 'CINEMA_DONE' "$WORK/ui.log"; fi
 if [[ "$SCENARIO" == advanced ]]; then

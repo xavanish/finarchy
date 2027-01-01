@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.7.0 — Offline 2.0 and desktop playback
+
+- Add advanced subtitle controls, picture-in-picture, playback speed, chapter previews, desktop media controls, server insights, movie suggestions and viewing summaries.
+- Index saved titles and queued jobs for season selection. Avoid redundant catalog reads when opening Downloads and preserve a pending sync across overlapping refreshes.
+
+### Offline 2.0
+
+- Select several episodes from season details, with a shortcut for unwatched episodes and fresh season and permission checks before each transfer.
+- Plan offline viewing using remaining runtime and subtitle availability. Review the size of watched, synced videos before removing individual copies.
+
+- Restore the earlier Home toolbar and clear suggestions immediately when applying a new account.
+
+## Local Phase 13 — Personal Media Intelligence
+
+- Add **My viewing** to Home with daily activity, movie and episode counts, favorite counts, known runtime, top genres and series, and recently watched titles.
+- Read up to 250 watched movies and episodes on demand. Switching date ranges needs no additional requests.
+
+## Local Phase 12 — Deep Omarchy Integration
+
+- Show playback progress in the bar menu. Middle-click pauses or resumes; the menu uses configured seek distances.
+- Add optional desktop media controls, keep-awake during playback and private bar labels for Qt and embedded mpv.
+
+## Local Phase 11 — Advanced Playback Engine
+
+- Add speed, timestamp and timed pause controls for solo playback. Loop sections on seekable direct and offline media.
+- Report playback rate with the original media position. Older checkpoints default to normal speed.
+
+## 0.7.0-stage.8 — Intelligent Recommendations
+
+- Add a movie picker with local filters, favorites, ratings and optional genre and cast matches from recent watches.
+
+## 0.7.0-stage.7 — Cinematic Experience 2.0
+
+- Preview existing Jellyfin trickplay sheets and browse chapters in the Qt and mpv players.
+- Add optional ambient lighting and silent local trailer previews, page transitions and a personalized welcome while Home loads.
+
+## 0.7.0-stage.6 — Performance and security review
+
+- Refresh transfer progress without enumerating the offline catalog every second.
+- Check account identity across administration and profile actions, reject redirected account responses, and validate PiP geometry and flags before dispatch.
+- Update serde_json and url and move RFC 3339 handling from chrono to time.
+
+## 0.7.0-stage.5 — Server Intelligence
+
+- Show playback totals across all reported sessions, device transcode details and local filters.
+- Highlight recent issues, pending restarts and library scan problems using existing Dashboard reads.
+- Check the signed-in administrator’s identity when loading the overview and requesting a scan.
+
+## 0.7.0-stage.4 — Picture-in-picture and desktop integration
+
+- Pin the current Qt or mpv player on Hyprland and restore it without reopening the stream.
+- Control solo playback from the Finarchy bar menu. Ctrl+P toggles picture-in-picture.
+
+## 0.7.0-stage.3 — Enhanced downloads
+
+- Queue, prioritize and retry offline movies and episodes with the selected subtitle.
+- Show available space, transfer speed, estimated time left and saved subtitle information.
+- Search, filter and sort downloads. Apply optional Greek text repair when saving subtitles.
+
 ## 0.7.0-stage.2 — Settings and menus
 
 - Search device and account preferences with Ctrl+F and jump to a control.
